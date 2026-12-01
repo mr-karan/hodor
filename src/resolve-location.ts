@@ -41,19 +41,26 @@ interface IndexedLine {
  */
 function normalizeLine(line: string): string {
   let s = line.replace(/\r$/, "").trim();
-  // Strip line-number prefix from annotated diffs (e.g. "L42|+foo" or "   |-foo")
-  s = s.replace(/^(?:L\d+\|)?\s*/, "").replace(/^\|/, "").trim();
   if (s.startsWith("+") || s.startsWith("-")) {
     s = s.slice(1).trim();
   }
   return s;
 }
 
+/**
+ * Strip a gutter copied from an annotated diff (`L42|+foo`, `L42| foo`, or
+ * `   |-foo`). Only snippets get this: a literal leading `|` in source code
+ * (union members, table rows) must survive on both sides of the comparison.
+ */
+function stripDiffGutter(line: string): string {
+  return line.replace(/^\s*(?:L\d+\||\|(?=-))/, "");
+}
+
 /** Split text into normalized, non-blank lines (blanks are dropped). */
 function normalizeSnippet(code: string): string[] {
   return code
     .split("\n")
-    .map(normalizeLine)
+    .map((line) => normalizeLine(stripDiffGutter(line)))
     .filter((l) => l.length > 0);
 }
 
@@ -248,7 +255,9 @@ export function resolveReviewLocations(
 
   const isNoopSuggestion = (suggestion: string | undefined, existingCode: string): boolean => {
     if (suggestion === undefined) return false;
-    return suggestion.replace(/\r\n/g, "\n").trim() === existingCode.replace(/\r\n/g, "\n").trim();
+    // Leading whitespace is meaningful (an indentation-only fix is not a no-op).
+    const normalize = (text: string) => text.replace(/\r\n/g, "\n").replace(/\s+$/, "");
+    return normalize(suggestion) === normalize(existingCode);
   };
 
   const findings = review.findings.map((finding) => {

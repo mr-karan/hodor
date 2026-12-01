@@ -174,4 +174,42 @@ describe("diff metadata", () => {
       "L13| return keep;",
     ].join("\n"));
   });
+
+  it("keeps numbering hunk lines that look like file headers", () => {
+    const unified = [
+      "diff --git a/m.sql b/m.sql",
+      "--- a/m.sql",
+      "+++ b/m.sql",
+      "@@ -1,3 +1,4 @@",
+      " SELECT 1;",
+      "--- old comment",
+      "+-- new comment",
+      "+++i;",
+      " SELECT 3;",
+      "diff --git a/b.ts b/b.ts",
+      "--- a/b.ts",
+      "+++ b/b.ts",
+      "@@ -5 +5 @@",
+      "-a",
+      "+b",
+    ].join("\n");
+
+    expect(annotateDiffWithLineNumbers(unified)).toBe([
+      "diff --git a/m.sql b/m.sql",
+      "--- a/m.sql",
+      "+++ b/m.sql",
+      "@@ -1,3 +1,4 @@",
+      "L1| SELECT 1;",
+      "   |--- old comment",
+      "L2|+-- new comment",
+      "L3|+++i;",
+      "L4| SELECT 3;",
+      "diff --git a/b.ts b/b.ts",
+      "--- a/b.ts",
+      "+++ b/b.ts",
+      "@@ -5 +5 @@",
+      "   |-a",
+      "L5|+b",
+    ].join("\n"));
+  });
 });

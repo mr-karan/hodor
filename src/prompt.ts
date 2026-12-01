@@ -108,7 +108,10 @@ export function buildPrReviewPrompt(opts: {
   }
 
   const { contextSection, reminderSection } = mrSections;
-  const embeddedChangedSet = embeddedDiff ? new Set(changedFiles) : undefined;
+  // An empty string is an embedded diff with no reviewable hunks (for example
+  // only omitted lockfiles, or a clean rebase); only null means "too large".
+  const isEmbedded = embeddedDiff != null;
+  const embeddedChangedSet = isEmbedded ? new Set(changedFiles) : undefined;
   const notesSection =
     mrSections.notesSection +
     buildFindingThreadsSection(findingThreads, { changedFiles: embeddedChangedSet });
@@ -145,7 +148,7 @@ export function buildPrReviewPrompt(opts: {
   let startInstruction: string;
   let runtimeToolsSection: string;
 
-  if (embeddedDiff) {
+  if (embeddedDiff != null) {
     const changedFileManifest = changedFiles.length > 0
       ? `\nChanged files (${changedFiles.length}):\n${changedFiles.map((file) => `- \`${file}\``).join("\n")}\n`
       : "";
@@ -166,7 +169,9 @@ export function buildPrReviewPrompt(opts: {
         : "Use `read` or `grep` only if you need additional file context beyond what the diff shows; " +
           "they cover every tracked file in the repository.\n") +
       changedFileManifest + skippedManifest + "\n" +
-      "````diff\n" + annotateDiffWithLineNumbers(embeddedDiff) + "\n````\n";
+      (embeddedDiff.trim() === ""
+        ? "(No reviewable code changes in this diff.)\n"
+        : "````diff\n" + annotateDiffWithLineNumbers(embeddedDiff) + "\n````\n");
 
     diffFetchInstructions =
       "## Review the Diff Above\n\n" +

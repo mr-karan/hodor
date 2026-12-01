@@ -292,7 +292,7 @@ const DIFF_SKIP_PATTERNS: RegExp[] = [
   /\.mdx?$/,
 ];
 
-const HUNK_HEADER_NEW_LINE_RE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+const HUNK_HEADER_RE = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 /**
  * Prefix each new-side (added or context) hunk line in a unified diff with its
@@ -306,37 +306,41 @@ export function annotateDiffWithLineNumbers(diff: string): string {
   if (!diff) return diff;
   const lines = diff.split("\n");
   const out: string[] = [];
-  let inHunk = false;
+  // Remaining old/new line counts of the current hunk. Inside a hunk every
+  // line is content, even one that looks like a `--- `/`+++ ` file header
+  // (a deleted `-- comment` or an added `++i`).
+  let oldRemaining = 0;
+  let newRemaining = 0;
   let newLine = 0;
 
   for (const line of lines) {
-    if (line.startsWith("diff --git ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
-      inHunk = false;
-      out.push(line);
-      continue;
-    }
-    const hunkMatch = HUNK_HEADER_NEW_LINE_RE.exec(line);
-    if (hunkMatch) {
-      inHunk = true;
-      newLine = Number(hunkMatch[1]);
-      out.push(line);
-      continue;
-    }
-    if (!inHunk) {
+    const inHunk = oldRemaining > 0 || newRemaining > 0;
+    if (!inHunk || line.startsWith("diff --git ") || line.startsWith("@@ ")) {
+      oldRemaining = 0;
+      newRemaining = 0;
+      const hunkMatch = HUNK_HEADER_RE.exec(line);
+      if (hunkMatch) {
+        oldRemaining = hunkMatch[1] === undefined ? 1 : Number(hunkMatch[1]);
+        newLine = Number(hunkMatch[2]);
+        newRemaining = hunkMatch[3] === undefined ? 1 : Number(hunkMatch[3]);
+      }
       out.push(line);
       continue;
     }
     if (line.startsWith("+")) {
       out.push(`L${newLine}|${line}`);
       newLine++;
+      newRemaining--;
     } else if (line.startsWith(" ")) {
       out.push(`L${newLine}|${line}`);
       newLine++;
+      newRemaining--;
+      oldRemaining--;
     } else if (line.startsWith("-")) {
       out.push(`   |${line}`);
-    } else if (line.startsWith("\\")) {
-      out.push(line);
+      oldRemaining--;
     } else {
+      // "\ No newline at end of file" and anything unexpected pass through.
       out.push(line);
     }
   }

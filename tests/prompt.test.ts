@@ -209,6 +209,21 @@ describe("buildPrReviewPrompt", () => {
     expect(prompt).toContain("`api/schema.pb.go`");
   });
 
+  it("treats an empty embedded diff as embedded, keeping the omitted-files manifest", () => {
+    const prompt = buildPrReviewPrompt({
+      prUrl: "https://gitlab.com/acme/hodor/-/merge_requests/42",
+      platform: "gitlab",
+      targetBranch: "main",
+      embeddedDiff: "",
+      changedFiles: [],
+      skippedFiles: ["bun.lock"],
+    });
+
+    expect(prompt).toContain("Omitted from embedded diff");
+    expect(prompt).toContain("No reviewable code changes");
+    expect(prompt).not.toContain("Call `git_diff` with no arguments FIRST to get the list of changed files");
+  });
+
   it("preserves longer MR author descriptions up to 4000 characters", () => {
     const longDescription = `${"x".repeat(2000)} IMPORTANT_ROLLOUT_NOTE`;
     const { contextSection } = buildMrSections({ title: "Big change", description: longDescription });

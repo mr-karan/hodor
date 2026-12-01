@@ -25,6 +25,18 @@ const FILE = [
 ].join("\n");
 
 describe("resolveLineRange", () => {
+  it("matches an annotated snippet against a source line that starts with a pipe", () => {
+    const fileContent = ["export type Status =", '  | "open"', '  | "closed";'].join("\n");
+    const r = resolveLineRange({ existingCode: 'L2|+  | "open"', fileContent, modelRange: { start: 1, end: 1 } });
+    expect(r).toEqual({ start: 2, end: 2, status: "corrected" });
+  });
+
+  it("does not equate a source pipe with a snippet that lacks it", () => {
+    const fileContent = ["first()", "| other()"].join("\n");
+    const r = resolveLineRange({ existingCode: "other()", fileContent, modelRange: { start: 2, end: 2 } });
+    expect(r.status).not.toBe("confirmed");
+  });
+
   it("returns model range unchanged when no snippet is provided", () => {
     const r = resolveLineRange({ fileContent: FILE, modelRange: { start: 5, end: 6 } });
     expect(r).toEqual({ start: 5, end: 6, status: "no-snippet" });
@@ -274,6 +286,16 @@ describe("resolveReviewLocations", () => {
     const { review: validOut } = resolveReviewLocations(valid, { trackedTree, diffText: null });
     expect(validOut.findings[0].code_location.line_range).toEqual({ start: 6, end: 6 });
     expect(validOut.findings[0].suggestion).toBe("  return b - a;");
+  });
+
+  it("keeps an indentation-only suggestion", () => {
+    const review = makeReview({
+      existing_code: "  return a - b;",
+      suggestion: "return a - b;",
+      code_location: { absolute_file_path: filePath, line_range: { start: 6, end: 6 } },
+    });
+    const { review: out } = resolveReviewLocations(review, { trackedTree, diffText: null });
+    expect(out.findings[0].suggestion).toBe("return a - b;");
   });
 
   it("is a no-op for an empty findings list", () => {
