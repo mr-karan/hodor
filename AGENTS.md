@@ -28,9 +28,9 @@ When you upgrade Pi, read the release notes for every version in between, then c
 
 ## Review process invariants
 
-- Hodor embeds diffs under 200KB in the prompt. Otherwise the agent runs `git --no-pager diff` with a three-dot range (`origin/<target>...HEAD`).
+- Hodor embeds diffs under 200KB in the prompt (with `L<num>|` line annotations). Larger diffs are read on demand through the confined `git_diff` tool, which also annotates lines with `L<num>|`.
 - Only changed code is in scope. Pre-existing issues count only when the change breaks them.
-- Re-runs are incremental from the last `<!-- hodor:sha:... -->` marker with the same review key. After a force-push or rebase, GitLab reviews the whole MR diff against the recalculated base (`rebasedGitlabReview` in `src/review-diff.ts`); GitHub and Gitea compare the last reviewed snapshot with the current HEAD. `--full` disables both.
+- Re-runs are incremental from the last `<!-- hodor:sha:... -->` marker with the same review key. After a force-push or rebase, `resolveRewrittenSnapshotDiffFrom()` in `src/review-diff.ts` isolates the rewritten delta (direct `prevSha..HEAD` on same-base amend/squash, or an in-memory 3-way `git merge-tree` when cleanly rebased onto a newer target), falling back to the full MR diff on GitLab when history cannot be isolated cleanly; GitHub and Gitea compare the last reviewed snapshot with the current HEAD. `--full` disables both.
 - `--review-key` separates Hodor jobs on one MR. A keyed job writes `<!-- hodor:key:<key> -->` after the leading marker lines of every note, so markers anchored at the start still match. A job reads back only notes with its own key, or with no key marker when the key is unset. `belongsToReviewKey()` in `src/review-key.ts` makes that decision. `partitionNotesByProvenance()`, `listHodorDiscussions()`, and the GitLab summary collapse call it. A keyed job names its commit status `hodor/<key>` and scopes its Code Quality check names and fingerprints to the key.
 - Hodor never resolves threads (hodor-bot is a Reporter). When a review confirms an earlier finding fixed, Hodor replies `Fixed in <sha>` with a `hodor:fixed` marker and counts the thread as fixed, waiting to be resolved.
 - In GitLab CI, compute the merge base from the target branch. Use `CI_MERGE_REQUEST_DIFF_BASE_SHA` only as a fallback.

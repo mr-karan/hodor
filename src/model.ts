@@ -254,12 +254,18 @@ export function getDefaultReasoningEffortForModel(model: {
   return isAdaptiveOpus ? "xhigh" : undefined;
 }
 
-const HIGH_RISK_PATH_RE = /(?:^|\/)(?:migrations?|schema|auth|security|permissions?|crypto|iam)(?:\/|\.|$)|\.tf$/im;
+const DIFF_HEADER_RE = /^diff --git a\/(.+?) b\/(.+?)$/gm;
+const HIGH_RISK_PATH_RE = /(?:^|\/)(?:migrations?|schema|auth|security|permissions?|crypto|iam)(?:\/|\.|$)|\.tf$|(?:^|\/)\.github\/workflows\/|(?:^|\/)\.gitlab-ci\.ya?ml$/i;
 const HIGH_RISK_CHANGE_RE = /^\+.*\b(?:authorization|authentication|permission|transaction|mutex|semaphore|encrypt|decrypt|credential|secret)\b/im;
 
 /** Diffs touching security-sensitive paths or semantics keep full investigation budget. */
 export function isHighRiskDiff(diff: string): boolean {
-  return HIGH_RISK_PATH_RE.test(diff) || HIGH_RISK_CHANGE_RE.test(diff);
+  for (const match of diff.matchAll(DIFF_HEADER_RE)) {
+    if (HIGH_RISK_PATH_RE.test(match[1]) || HIGH_RISK_PATH_RE.test(match[2])) {
+      return true;
+    }
+  }
+  return HIGH_RISK_CHANGE_RE.test(diff);
 }
 
 const SINGLE_TURN_MAX_FILES = 5;

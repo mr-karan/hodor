@@ -494,14 +494,16 @@ describe("git_diff", () => {
     expect(output).toContain("src/new.ts (+1 -0)");
   });
 
-  it("serves one changed file's diff, including a deleted file", async () => {
+  it("serves one changed file's diff with line-number annotations, including a deleted file", async () => {
     const app = await call("git_diff", { path: "src/app.ts" });
     expect(app.startsWith("diff --git a/src/app.ts b/src/app.ts")).toBe(true);
-    expect(app).toContain("+  return `hello ${name}`; // needle");
+    expect(app).toContain("L1| export function greet(name: string) {");
+    expect(app).toContain("   |-  return `hi ${name}`; // needle");
+    expect(app).toContain("L2|+  return `hello ${name}`; // needle");
     expect(app).not.toContain("src/new.ts");
     expect(await call("git_diff", { path: join(repo, "src", "app.ts") })).toBe(app);
     expect(await call("git_diff", { path: "./src/app.ts" })).toBe(app);
-    expect(await call("git_diff", { path: "deleted.ts" })).toContain("-export const gone = true;");
+    expect(await call("git_diff", { path: "deleted.ts" })).toContain("   |-export const gone = true;");
   });
 
   it("rejects unchanged files and option-like or escaping input", async () => {

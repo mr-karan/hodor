@@ -16,6 +16,7 @@ import {
   truncateLine,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { annotateDiffWithLineNumbers } from "./review-diff.js";
 import { findExecutable } from "./utils/exec.js";
 
 /**
@@ -507,7 +508,8 @@ function createGitDiffTool(tree: TrackedTree, reviewDiff: string, inspectedFiles
     label: "git_diff",
     description:
       "Show the change under review. Without arguments, list the changed files with added and removed line counts. " +
-      "With path, return the unified diff of that one changed file, including deleted and renamed files. " +
+      "With path, return the unified diff of that one changed file, including deleted and renamed files, with " +
+      "`L<line>|` prefixes showing 1-indexed new-file line numbers on added and context lines. " +
       "Hodor fixes the compared revisions; you cannot pass revisions or git options. " +
       `Output is truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB; use offset to continue.`,
     promptSnippet: "Show the changed files or one changed file's diff",
@@ -528,7 +530,7 @@ function createGitDiffTool(tree: TrackedTree, reviewDiff: string, inspectedFiles
         );
       }
 
-      const lines = file.text.split("\n");
+      const lines = annotateDiffWithLineNumbers(file.text).split("\n");
       const start = offset !== undefined && offset > 1 ? Math.floor(offset) - 1 : 0;
       if (start >= lines.length) {
         throw new Error(`Offset ${offset} is beyond the end of this diff (${lines.length} lines).`);

@@ -203,14 +203,21 @@ describe("buildBedrockArnModel", () => {
 });
 
 describe("isHighRiskDiff", () => {
-  it("flags security-sensitive paths and semantics", () => {
+  it("flags security-sensitive paths, CI pipelines, and semantics", () => {
     expect(isHighRiskDiff("diff --git a/auth/token.ts b/auth/token.ts\n+const x = 1;\n")).toBe(true);
     expect(isHighRiskDiff("diff --git a/db/migrations/001.sql b/db/migrations/001.sql\n+ALTER TABLE t;\n")).toBe(true);
+    expect(isHighRiskDiff("diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml\n+run: npm publish\n")).toBe(true);
+    expect(isHighRiskDiff("diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml\n+script: deploy\n")).toBe(true);
     expect(isHighRiskDiff("diff --git a/src/ui.ts b/src/ui.ts\n+const permission = check();\n")).toBe(true);
   });
 
-  it("does not flag routine changes", () => {
+  it("does not flag routine changes or sensitive path words inside diff bodies", () => {
     expect(isHighRiskDiff("diff --git a/src/ui.ts b/src/ui.ts\n+const label = 'Save';\n")).toBe(false);
+    expect(
+      isHighRiskDiff(
+        "diff --git a/src/ui.ts b/src/ui.ts\n // see docs/auth/overview.md and schema.json\n+const link = '/security/help';\n",
+      ),
+    ).toBe(false);
   });
 
   // Regex state leaking between calls would make the predicate alternate.
