@@ -203,6 +203,11 @@ describe("buildBedrockArnModel", () => {
 });
 
 describe("isHighRiskDiff", () => {
+  it("classifies Git-quoted paths under high-risk directories", () => {
+    expect(isHighRiskDiff('diff --git "a/src/auth/caf\\303\\251.ts" "b/src/auth/caf\\303\\251.ts"\n+export const x = 2;\n')).toBe(true);
+    expect(isHighRiskDiff('diff --git "a/src/ui/caf\\303\\251.ts" "b/src/ui/caf\\303\\251.ts"\n+export const x = 2;\n')).toBe(false);
+  });
+
   it("flags security-sensitive paths, CI pipelines, and semantics", () => {
     expect(isHighRiskDiff("diff --git a/auth/token.ts b/auth/token.ts\n+const x = 1;\n")).toBe(true);
     expect(isHighRiskDiff("diff --git a/db/migrations/001.sql b/db/migrations/001.sql\n+ALTER TABLE t;\n")).toBe(true);
