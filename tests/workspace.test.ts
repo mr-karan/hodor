@@ -155,7 +155,7 @@ describe("setupWorkspace", () => {
     expect(result.diffBaseSha).toBe("current-base-sha");
     expect(execMock).toHaveBeenCalledWith(
       "git",
-      ["fetch", "--no-tags", "origin", "main"],
+      ["fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"],
       { cwd: "/builds/group/repo" },
     );
     expect(execMock).toHaveBeenCalledWith(

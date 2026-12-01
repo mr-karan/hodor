@@ -105,7 +105,13 @@ async function resolveGitlabDiffBaseSha(
   if (!targetBranch) return fallbackSha;
 
   try {
-    await exec("git", ["fetch", "--no-tags", "origin", targetBranch], { cwd: workspace });
+    // Update origin/<target> too: guidance and rewritten-delta isolation read
+    // that ref, and a restricted CI refspec would otherwise leave it stale.
+    await exec(
+      "git",
+      ["fetch", "--no-tags", "origin", `+refs/heads/${targetBranch}:refs/remotes/origin/${targetBranch}`],
+      { cwd: workspace },
+    );
     const { stdout } = await exec("git", ["merge-base", "HEAD", "FETCH_HEAD"], { cwd: workspace });
     const mergeBase = stdout.trim();
     if (mergeBase) {
