@@ -28,6 +28,7 @@ import { belongsToReviewKey, leadingMarkerLines, reviewCheckName, withReviewKey,
 import {
   buildFixedReplyBody,
   findMatchingOpenDiscussion,
+  getCurrentFingerprints,
   getDiscussionFingerprint,
   getFindingFingerprint,
   isCommitSha,
@@ -205,6 +206,23 @@ export async function postReviewComment(opts: {
   }
 }
 
+/**
+ * The MR source SHA from GitLab CI, but only when the pipeline belongs to the
+ * MR being published. A merged-results pipeline checks out a synthetic merge
+ * commit, so HEAD is not the source SHA there; a job that reviews another MR
+ * must fall back to the reviewed HEAD instead of this pipeline's SHA.
+ */
+function ciMergeRequestSourceSha(parsed: ParsedPrUrl): string | null {
+  if (process.env.GITLAB_CI !== "true") return null;
+  const sha = process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA?.trim();
+  const projectPath = process.env.CI_MERGE_REQUEST_PROJECT_PATH?.trim() || process.env.CI_PROJECT_PATH?.trim();
+  const iid = process.env.CI_MERGE_REQUEST_IID?.trim();
+  if (!sha || !isCommitSha(sha) || !projectPath || !iid) return null;
+  const expected = `${parsed.owner}/${parsed.repo}`;
+  const sameProject = projectPath === expected || projectPath.endsWith(`/${expected}`);
+  return sameProject && iid === String(parsed.prNumber) ? sha : null;
+}
+
 export async function postReviewStructured(opts: {
   prUrl: string;
   review: ReviewOutput;
@@ -290,12 +308,7 @@ export async function postReviewStructured(opts: {
 
   // If the MR moved to a newer commit while this review ran, posting against the
   // newer diff_refs fails inline anchoring and collapses the newer run's summary.
-  const expectedHeadSha =
-    process.env.GITLAB_CI === "true" &&
-    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA &&
-    isCommitSha(process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA)
-      ? process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA
-      : headSha;
+  const expectedHeadSha = ciMergeRequestSourceSha(parsed) ?? headSha;
   if (
     expectedHeadSha &&
     isCommitSha(expectedHeadSha) &&
@@ -344,9 +357,7 @@ export async function postReviewStructured(opts: {
     logger.warn(`Failed to list open Hodor discussions for review state: ${message}`);
   }
 
-  const currentFingerprints = new Set(
-    review.findings.map((finding) => getFindingFingerprint(finding, workspacePath)),
-  );
+  const currentFingerprints = getCurrentFingerprints(review.findings, discussions, workspacePath);
   const fixedReplyResult = await replyToFixedThreads({
     parsed,
     fixedThreads: resolveFixedThreads(review.resolved_findings ?? [], discussions),

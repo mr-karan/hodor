@@ -30,8 +30,10 @@ function tokenizeFindingTitle(title: string): Set<string> {
 
 /**
  * True when two findings on the same file sit within a few lines of each other
- * and share at least half of their distinctive title terms (minimum 2).
- * Catches reworded duplicates across re-runs without suppressing distinct bugs.
+ * and at least half of all their distinctive title terms are shared (Jaccard
+ * >= 0.5, minimum 2 shared). Measuring against the union, not the smaller set,
+ * keeps two distinct checks on one subject ("reject tokens with expired
+ * timestamps" vs "reject tokens with wrong audience") apart.
  */
 export function isNearDuplicateFinding(
   candidate: { filePath?: string; lineRange?: { start: number; end: number }; title: string },
@@ -49,18 +51,21 @@ export function isNearDuplicateFinding(
   }
   const a = tokenizeFindingTitle(candidate.title);
   const b = tokenizeFindingTitle(existing.title);
-  const minSize = Math.min(a.size, b.size);
-  if (minSize < 2) return false;
   let shared = 0;
   for (const token of a) {
     if (b.has(token)) shared++;
   }
-  return shared >= 2 && shared / minSize >= 0.4;
+  const union = a.size + b.size - shared;
+  return shared >= 2 && shared / union >= 0.5;
 }
 
 /**
  * Find an unresolved Hodor discussion that already covers `finding`, either by
  * exact fingerprint or by near-duplicate file/line + title overlap.
+ *
+ * Near-duplicate matching skips threads already confirmed fixed, so a recurrence
+ * gets a fresh thread, and threads less severe than the finding, so a reworded
+ * match can never hide a more severe report or lower the blocking count.
  */
 export function findMatchingOpenDiscussion(
   finding: ReviewFinding,
@@ -77,9 +82,9 @@ export function findMatchingOpenDiscussion(
     workspacePath ?? undefined,
   );
   for (const discussion of discussions) {
-    if (discussion.resolved) continue;
+    if (discussion.resolved || discussion.fixedAtSha) continue;
     const parsed = parseDiscussionFinding(discussion);
-    if (!parsed) continue;
+    if (!parsed || finding.priority < parsed.priority) continue;
     if (
       isNearDuplicateFinding(
         { filePath, lineRange: finding.code_location.line_range, title: finding.title },
@@ -90,6 +95,25 @@ export function findMatchingOpenDiscussion(
     }
   }
   return null;
+}
+
+/**
+ * Fingerprints of the current findings plus the open threads they match, so a
+ * reworded re-report keeps its earlier thread from being confirmed fixed.
+ */
+export function getCurrentFingerprints(
+  findings: readonly ReviewFinding[],
+  discussions: readonly HodorDiscussion[],
+  workspacePath?: string | null,
+): Set<string> {
+  const fingerprints = new Set<string>();
+  for (const finding of findings) {
+    fingerprints.add(getFindingFingerprint(finding, workspacePath));
+    const matched = findMatchingOpenDiscussion(finding, discussions, workspacePath);
+    const matchedFp = matched ? getDiscussionFingerprint(matched.body) : null;
+    if (matchedFp) fingerprints.add(matchedFp);
+  }
+  return fingerprints;
 }
 
 export function getFindingFingerprint(
@@ -400,21 +424,25 @@ export function mergeReviewStateFindings(
   const currentFingerprints = new Set<string>();
   for (const finding of currentFindings) {
     const fingerprint = getFindingFingerprint(finding, workspacePath);
-    currentFingerprints.add(fingerprint);
-    const matchedOpen = findMatchingOpenDiscussion(finding, discussions, workspacePath);
-    if (matchedOpen) {
-      const matchedFp = getDiscussionFingerprint(matchedOpen.body);
-      if (matchedFp) {
-        matchedOpenFingerprints.add(matchedFp);
-        currentFingerprints.add(matchedFp);
-      }
-    }
     if (
       suppressResolvedCurrent &&
       resolvedFingerprints.has(fingerprint) &&
       !openFingerprints.has(fingerprint)
     ) {
       continue;
+    }
+    currentFingerprints.add(fingerprint);
+    const matchedOpen = findMatchingOpenDiscussion(finding, discussions, workspacePath);
+    const matchedFp = matchedOpen ? getDiscussionFingerprint(matchedOpen.body) : null;
+    if (matchedOpen && matchedFp) {
+      matchedOpenFingerprints.add(matchedFp);
+      currentFingerprints.add(matchedFp);
+      // A reworded re-report must not lower the severity the open thread shows.
+      const existing = parseDiscussionFinding(matchedOpen);
+      if (existing && existing.priority < finding.priority) {
+        merged.set(existing.fingerprint, existing);
+        continue;
+      }
     }
     merged.set(fingerprint, {
       fingerprint,

@@ -638,6 +638,8 @@ describe("GitLab review publication", () => {
   it("uses CI_MERGE_REQUEST_SOURCE_BRANCH_SHA on merged-results pipelines when checking head staleness", async () => {
     vi.stubEnv("GITLAB_CI", "true");
     vi.stubEnv("CI_MERGE_REQUEST_SOURCE_BRANCH_SHA", "b".repeat(40));
+    vi.stubEnv("CI_PROJECT_PATH", "acme/app");
+    vi.stubEnv("CI_MERGE_REQUEST_IID", "42");
     try {
       mockNotesApi();
       const { postReviewStructured } = await import("../src/publisher.js");
@@ -647,6 +649,30 @@ describe("GitLab review publication", () => {
         review: review([]),
         reviewStyle: "hybrid",
         headSha: "d".repeat(40),
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.staleHead).toBeUndefined();
+      expect(result.summaryPosted).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("ignores another MR's CI source SHA and compares the reviewed HEAD", async () => {
+    vi.stubEnv("GITLAB_CI", "true");
+    vi.stubEnv("CI_MERGE_REQUEST_SOURCE_BRANCH_SHA", "d".repeat(40));
+    vi.stubEnv("CI_PROJECT_PATH", "acme/other");
+    vi.stubEnv("CI_MERGE_REQUEST_IID", "10");
+    try {
+      mockNotesApi();
+      const { postReviewStructured } = await import("../src/publisher.js");
+
+      const result = await postReviewStructured({
+        prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
+        review: review([]),
+        reviewStyle: "hybrid",
+        headSha: "b".repeat(40),
       });
 
       expect(result.success).toBe(true);

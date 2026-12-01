@@ -68,7 +68,7 @@ import { partitionNotesByProvenance, resolvePublisherIdentity } from "./provenan
 import type { ReviewKey } from "./review-key.js";
 import {
   buildFixCandidates,
-  getFindingFingerprint,
+  getCurrentFingerprints,
   MAX_PROMPT_FINDING_THREADS,
   selectFindingThreads,
   selectVerifiedFixes,
@@ -1108,9 +1108,7 @@ export async function reviewPr(opts: {
       {
         changedFiles: embeddedDiff != null ? changedFiles : [],
         inspectedFiles: reviewToolset.inspectedFiles,
-        currentFingerprints: new Set(
-          locatedReview.findings.map((finding) => getFindingFingerprint(finding, workspacePath)),
-        ),
+        currentFingerprints: getCurrentFingerprints(locatedReview.findings, discussions, workspacePath),
       },
     );
     for (const { id, reason } of rejectedFixes) {

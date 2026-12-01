@@ -162,7 +162,7 @@ describe("mergeReviewStateFindings", () => {
     );
     const reworded: ReviewFinding = {
       ...currentFinding,
-      title: "[P1] Keep the original row indices when filtering entries",
+      title: "[P1] Preserve original row indices through the merge",
       code_location: { absolute_file_path: "/workspace/src/app.ts", line_range: { start: 66, end: 67 } },
     };
     const distinctSameLine: ReviewFinding = {
@@ -180,14 +180,62 @@ describe("mergeReviewStateFindings", () => {
     expect(findMatchingOpenDiscussion(farAway, [existing], "/workspace")).toBeNull();
     expect(
       isNearDuplicateFinding(
-        { filePath: "src/app.ts", lineRange: { start: 10, end: 10 }, title: "[P2] Move segment list to constants" },
+        { filePath: "src/app.ts", lineRange: { start: 10, end: 10 }, title: "[P2] Move segment values to constants" },
         { filePath: "src/app.ts", line: 12, title: "[P3] Move segment values to constants instead of magic strings" },
       ),
     ).toBe(true);
+    expect(
+      isNearDuplicateFinding(
+        { filePath: "src/auth.ts", lineRange: { start: 21, end: 21 }, title: "[P1] Reject tokens with wrong audience" },
+        { filePath: "src/auth.ts", line: 20, title: "[P1] Reject tokens with expired timestamps" },
+      ),
+    ).toBe(false);
 
     const { open } = mergeReviewStateFindings([reworded], [existing], "/workspace");
     expect(open).toHaveLength(1);
     expect(open[0].title).toBe(reworded.title);
+  });
+
+  it("never lowers the open severity or hides a more severe report through a near-duplicate", () => {
+    const p1 = discussion(
+      { ...currentFinding, title: "[P1] Validate user session token signature", priority: 1 },
+      { line: 12 },
+    );
+    const p3: ReviewFinding = {
+      ...currentFinding,
+      title: "[P3] Validate the user session token signature",
+      priority: 3,
+    };
+    const { open } = mergeReviewStateFindings([p3], [p1], "/workspace");
+    expect(open.map((finding) => finding.priority)).toEqual([1]);
+
+    const p3Thread = discussion({ ...p3 }, { line: 12 });
+    const p1Finding: ReviewFinding = { ...currentFinding, title: "[P1] Validate user session token signature" };
+    expect(findMatchingOpenDiscussion(p1Finding, [p3Thread], "/workspace")).toBeNull();
+  });
+
+  it("does not match a reworded recurrence to a thread already confirmed fixed", () => {
+    const fixed = discussion(
+      { ...currentFinding, title: "[P1] Validate user session token signature" },
+      { fixedAtSha: "a".repeat(40) },
+    );
+    const recurrence: ReviewFinding = { ...currentFinding, title: "[P1] Validate user session token before decode" };
+    expect(findMatchingOpenDiscussion(recurrence, [fixed], "/workspace")).toBeNull();
+
+    const { open, fixedAwaiting } = mergeReviewStateFindings([recurrence], [fixed], "/workspace");
+    expect(open.map((finding) => finding.title)).toEqual([recurrence.title]);
+    expect(fixedAwaiting).toBe(1);
+  });
+
+  it("keeps an open thread when a suppressed cached finding is its near-duplicate", () => {
+    const resolvedFinding: ReviewFinding = { ...currentFinding, title: "[P1] Validate user session token signatures" };
+    const resolved = discussion(resolvedFinding, { resolved: true, line: 13 });
+    const open = discussion({ ...currentFinding, title: "[P1] Validate user session token signature" });
+
+    const state = mergeReviewStateFindings([resolvedFinding], [resolved, open], "/workspace", {
+      suppressResolvedCurrent: true,
+    });
+    expect(state.open.map((finding) => finding.title)).toEqual(["[P1] Validate user session token signature"]);
   });
 
   it("does not count a resolved thread as fixed-awaiting", () => {
