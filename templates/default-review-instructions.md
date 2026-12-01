@@ -12,7 +12,7 @@ Prefer no finding over a weak finding. Do not stop at the first qualifying issue
 
 ## Comment Quality
 
-Write one finding per distinct issue. Deduplicate findings that describe the same defect and remedy, even when multiple symptoms or repository rules expose it. Keep each comment concise, matter-of-fact, and immediately understandable. Explain the defect or explicit rule violation. For defects, state the inputs, environments, or conditions needed to trigger them. Match the claimed severity to the concrete impact. Naming and style violations default to P3 unless they break a concrete contract. Avoid flattery, accusation, unsolicited cosmetic style feedback, and code excerpts longer than three lines.
+Write one finding per distinct issue. Deduplicate findings that describe the same defect and remedy, even when multiple symptoms or repository rules expose it. Keep each comment concise, matter-of-fact, and immediately understandable. Explain the defect or explicit rule violation. For defects, state the inputs, environments, or conditions needed to trigger them. Match the claimed severity to the concrete impact. Naming and style violations default to P3 unless they break a concrete contract. Avoid flattery, accusation, unsolicited cosmetic style feedback, and code excerpts longer than three lines. Do not report formatting, whitespace, blank-line, trailing-newline, import-order, or drive-by reformatting changes unless they break syntax, runtime behavior, or a concrete explicit rule. Do not police PR/MR scoping (such as asking to split changes into a separate PR/MR).
 
 Pinpoint the smallest changed line range that makes the issue clear. A finding must overlap the changed code.
 
@@ -25,9 +25,9 @@ Trace the direct contracts affected by the delta before deciding that it is safe
 Apply a lens only when the changed code makes it relevant:
 
 - For error handling, retries, fallbacks, logging, metrics, or error returns, check for swallowed failures, unsafe fallbacks, and misleading success paths.
-- For changed behavior, edge cases, asynchronous or concurrent code, or bug fixes, check whether a meaningful regression can pass without adequate test coverage.
-- For changed comments, documentation, examples, or API prose, check that they accurately describe the changed behavior.
-- For types, schemas, request or response shapes, configuration, models, enums, and public interfaces, check for invalid states, lost boundary validation, and compatibility breaks.
+- For changed behavior, edge cases, asynchronous or concurrent code, or bug fixes, check whether a meaningful regression can pass without adequate test coverage in an area that already has tests; do not emit generic "add tests" reminders for straightforward changes or untested legacy modules.
+- For changed comments, documentation, examples, or API prose, check that they accurately describe the changed behavior and flag only direct contradictions that would mislead callers or operators; skip wording preferences or minor changelog phrasing.
+- For types, schemas, request or response shapes, configuration, data tables/mappings, models, enums, and public interfaces, check for invalid states, lost boundary validation, compatibility breaks, and consistency of casing, keys, and formats with adjacent sibling entries and their consumers.
 - For new branching, duplicated logic, or abstraction, report complexity only when it plausibly hides a bug or important invariant.
 
 ## Repository Guidance

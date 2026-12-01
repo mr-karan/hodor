@@ -58,9 +58,9 @@ describe("resolveLineRange", () => {
     expect(r).toMatchObject({ start: 5, end: 6 });
   });
 
-  it("strips stray diff +/- markers from the snippet before matching", () => {
+  it("strips stray diff +/- markers and L<num>| prefixes from the snippet before matching", () => {
     const r = resolveLineRange({
-      existingCode: "+function sub(a, b) {\n+  return a - b;",
+      existingCode: "L5|+function sub(a, b) {\nL6|  return a - b;",
       fileContent: FILE,
       modelRange: { start: 1, end: 1 },
     });

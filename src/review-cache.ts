@@ -11,7 +11,7 @@ import type {
 } from "./types.js";
 
 // Bumped when the review prompt or cache key changes, so older markers never match.
-export const REVIEW_PROMPT_VERSION = "2026-12-01.1";
+export const REVIEW_PROMPT_VERSION = "2026-12-01.2";
 
 const CACHE_MARKER_RE = /<!--\s*hodor:cache:v1:([A-Za-z0-9_-]+)\s*-->/;
 

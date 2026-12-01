@@ -41,6 +41,8 @@ interface IndexedLine {
  */
 function normalizeLine(line: string): string {
   let s = line.replace(/\r$/, "").trim();
+  // Strip line-number prefix from annotated diffs (e.g. "L42|+foo" or "   |-foo")
+  s = s.replace(/^(?:L\d+\|)?\s*/, "").replace(/^\|/, "").trim();
   if (s.startsWith("+") || s.startsWith("-")) {
     s = s.slice(1).trim();
   }

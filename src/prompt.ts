@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { getTemplatePath } from "./templates.js";
 import { logger } from "./utils/logger.js";
 import { summarizeGitlabNotes, summarizeHodorNotes } from "./gitlab.js";
-import { getReviewDiffArgs } from "./review-diff.js";
+import { annotateDiffWithLineNumbers, getReviewDiffArgs } from "./review-diff.js";
 import type { ReviewDiffMode } from "./review-diff.js";
 import type { FindingThread } from "./review-state.js";
 import type { MrMetadata, Platform } from "./types.js";
@@ -159,12 +159,14 @@ export function buildPrReviewPrompt(opts: {
       "## Full Diff (Pre-fetched)\n\n" +
       "The complete diff for this PR is provided below. Analyze it directly. " +
       "Do not call `git_diff` to list the changed files again. " +
+      "Added and context lines carry their 1-indexed new-file line number (`L42|+...`, `L43| ...`); " +
+      "use those numbers for `code_location.line_range` and `read` offsets, and omit the `L<num>|` prefix from `existing_code` and `suggestion`. " +
       (oneTurn
         ? "This diff is small and self-contained; it is the complete basis for your review.\n"
         : "Use `read` or `grep` only if you need additional file context beyond what the diff shows; " +
           "they cover every tracked file in the repository.\n") +
       changedFileManifest + skippedManifest + "\n" +
-      "````diff\n" + embeddedDiff + "\n````\n";
+      "````diff\n" + annotateDiffWithLineNumbers(embeddedDiff) + "\n````\n";
 
     diffFetchInstructions =
       "## Review the Diff Above\n\n" +
@@ -191,12 +193,12 @@ export function buildPrReviewPrompt(opts: {
         "## Review Process\n\n" +
         "1. Analyze the embedded diff above thoroughly\n" +
         (hasCodemode
-          ? "2. When you need multiple file slices, several greps, or a grep-then-read chain, batch them into one `codemode` script instead of spending separate turns\n" +
-            "3. Use bounded line-range reads when surrounding context is essential; avoid reading entire large files\n"
-          : "2. Use `grep` to search for patterns when needed\n" +
-            "3. Use bounded line-range reads when surrounding context is essential; avoid reading entire large files\n") +
+          ? "2. Gather all needed definitions, callers, and sibling patterns together in 1-2 comprehensive `codemode` scripts rather than spending one turn per lookup\n" +
+            "3. Use the `L<num>|` diff line numbers to jump directly to bounded `read` line ranges without hunting; avoid reading entire large files\n"
+          : "2. Batch independent `grep` and bounded `read` calls together in parallel turns rather than one lookup per turn\n" +
+            "3. Use the `L<num>|` diff line numbers to jump directly to bounded `read` line ranges; avoid reading entire large files\n") +
         "4. Do not repeat a diff, grep, or read operation whose result is already in context\n" +
-        "5. Submit your review using `submit_review`\n";
+        "5. Aim to finish investigation cleanly in minimal turns, then submit your review using `submit_review`\n";
 
       startInstruction = hasPreviousReviewDelta
         ? "Analyze only the incremental diff provided above. If it is self-contained, submit your review without extra tool calls."

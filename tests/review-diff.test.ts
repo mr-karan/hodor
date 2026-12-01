@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  annotateDiffWithLineNumbers,
   findLatestReviewBase,
   getReviewDiffArgs,
   getChangedFiles,
@@ -146,5 +147,31 @@ describe("diff metadata", () => {
       bytes: Buffer.byteLength(diff),
     });
     expect(getChangedFiles(diff)).toEqual(["src/a.ts", "src/b.ts"]);
+  });
+
+  it("annotates unified diff hunk lines with 1-indexed new-file line numbers", () => {
+    const unified = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -10,3 +10,4 @@ function f() {",
+      " const keep = 1;",
+      "-const oldVal = 2;",
+      "+const newVal = 2;",
+      "+const added = 3;",
+      " return keep;",
+    ].join("\n");
+
+    expect(annotateDiffWithLineNumbers(unified)).toBe([
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -10,3 +10,4 @@ function f() {",
+      "L10| const keep = 1;",
+      "   |-const oldVal = 2;",
+      "L11|+const newVal = 2;",
+      "L12|+const added = 3;",
+      "L13| return keep;",
+    ].join("\n"));
   });
 });

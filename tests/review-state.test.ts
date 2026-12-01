@@ -3,8 +3,10 @@ import type { HodorDiscussion } from "../src/gitlab.js";
 import {
   buildFixCandidates,
   buildFixedReplyBody,
+  findMatchingOpenDiscussion,
   getFindingFingerprint,
   getFixedMarker,
+  isNearDuplicateFinding,
   MAX_PROMPT_FINDING_THREADS,
   mergeReviewStateFindings,
   resolveFixedThreads,
@@ -147,6 +149,45 @@ describe("mergeReviewStateFindings", () => {
     expect(open).toHaveLength(1);
     expect(open[0].fingerprint).toBe(getFindingFingerprint(currentFinding, "/workspace"));
     expect(fixedAwaiting).toBe(0);
+  });
+
+  it("deduplicates a reworded open finding on the same file and nearby lines", () => {
+    const existing = discussion(
+      {
+        ...currentFinding,
+        title: "[P1] Preserve row indices through the balance merge",
+        code_location: { absolute_file_path: "/workspace/src/app.ts", line_range: { start: 66, end: 66 } },
+      },
+      { line: 66 },
+    );
+    const reworded: ReviewFinding = {
+      ...currentFinding,
+      title: "[P1] Keep the original row indices when filtering entries",
+      code_location: { absolute_file_path: "/workspace/src/app.ts", line_range: { start: 66, end: 67 } },
+    };
+    const distinctSameLine: ReviewFinding = {
+      ...currentFinding,
+      title: "[P1] Guard null session token before lookup",
+      code_location: { absolute_file_path: "/workspace/src/app.ts", line_range: { start: 66, end: 66 } },
+    };
+    const farAway: ReviewFinding = {
+      ...reworded,
+      code_location: { absolute_file_path: "/workspace/src/app.ts", line_range: { start: 120, end: 120 } },
+    };
+
+    expect(findMatchingOpenDiscussion(reworded, [existing], "/workspace")?.discussionId).toBe(existing.discussionId);
+    expect(findMatchingOpenDiscussion(distinctSameLine, [existing], "/workspace")).toBeNull();
+    expect(findMatchingOpenDiscussion(farAway, [existing], "/workspace")).toBeNull();
+    expect(
+      isNearDuplicateFinding(
+        { filePath: "src/app.ts", lineRange: { start: 10, end: 10 }, title: "[P2] Move segment list to constants" },
+        { filePath: "src/app.ts", line: 12, title: "[P3] Move segment values to constants instead of magic strings" },
+      ),
+    ).toBe(true);
+
+    const { open } = mergeReviewStateFindings([reworded], [existing], "/workspace");
+    expect(open).toHaveLength(1);
+    expect(open[0].title).toBe(reworded.title);
   });
 
   it("does not count a resolved thread as fixed-awaiting", () => {

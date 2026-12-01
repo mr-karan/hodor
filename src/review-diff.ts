@@ -292,6 +292,57 @@ const DIFF_SKIP_PATTERNS: RegExp[] = [
   /\.mdx?$/,
 ];
 
+const HUNK_HEADER_NEW_LINE_RE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+/**
+ * Prefix each new-side (added or context) hunk line in a unified diff with its
+ * 1-indexed new-file line number (`L42|+...` or `L42| ...`), leaving deleted
+ * lines unnumbered (`   |-...`) and file/hunk headers untouched.
+ *
+ * Eliminates LLM line-counting errors and lets the model pass exact offsets to
+ * `read` without extra `grep` turns.
+ */
+export function annotateDiffWithLineNumbers(diff: string): string {
+  if (!diff) return diff;
+  const lines = diff.split("\n");
+  const out: string[] = [];
+  let inHunk = false;
+  let newLine = 0;
+
+  for (const line of lines) {
+    if (line.startsWith("diff --git ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
+      inHunk = false;
+      out.push(line);
+      continue;
+    }
+    const hunkMatch = HUNK_HEADER_NEW_LINE_RE.exec(line);
+    if (hunkMatch) {
+      inHunk = true;
+      newLine = Number(hunkMatch[1]);
+      out.push(line);
+      continue;
+    }
+    if (!inHunk) {
+      out.push(line);
+      continue;
+    }
+    if (line.startsWith("+")) {
+      out.push(`L${newLine}|${line}`);
+      newLine++;
+    } else if (line.startsWith(" ")) {
+      out.push(`L${newLine}|${line}`);
+      newLine++;
+    } else if (line.startsWith("-")) {
+      out.push(`   |${line}`);
+    } else if (line.startsWith("\\")) {
+      out.push(line);
+    } else {
+      out.push(line);
+    }
+  }
+  return out.join("\n");
+}
+
 export function filterEmbeddedDiff(
   rawDiff: string,
 ): { filtered: string; skippedFiles: string[] } {

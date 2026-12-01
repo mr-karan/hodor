@@ -27,6 +27,7 @@ import { HODOR_SUMMARY_MARKER, renderMarkdown, renderSummaryMarkdown } from "./r
 import { belongsToReviewKey, leadingMarkerLines, reviewCheckName, withReviewKey, type ReviewKey } from "./review-key.js";
 import {
   buildFixedReplyBody,
+  findMatchingOpenDiscussion,
   getDiscussionFingerprint,
   getFindingFingerprint,
   isCommitSha,
@@ -384,7 +385,9 @@ export async function postReviewStructured(opts: {
   const failedFindings: ReviewFinding[] = [];
   if (reviewStyle !== "summary" && !skipInline) {
     const newFindings = review.findings.filter(
-      (finding) => !existingByFingerprint.has(getFindingFingerprint(finding, workspacePath)),
+      (finding) =>
+        !existingByFingerprint.has(getFindingFingerprint(finding, workspacePath)) &&
+        findMatchingOpenDiscussion(finding, discussions, workspacePath) === null,
     );
     inlineDeduplicated = review.findings.length - newFindings.length;
     let diffFiles: GitlabFileDiff[] = [];

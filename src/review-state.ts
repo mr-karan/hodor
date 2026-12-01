@@ -12,6 +12,85 @@ const SHORT_ID_STEP = 4;
 export const MAX_PROMPT_FINDING_THREADS = 15;
 const MAX_THREAD_REPLIES = 2;
 const FINDING_TITLE_RE = /^\*\*(\[P([0-3])\]\s+.+)\*\*\s*$/m;
+const NEAR_DUPLICATE_LINE_TOLERANCE = 3;
+const TITLE_STOPWORDS = new Set([
+  "the", "and", "for", "that", "this", "with", "from", "into", "when", "where",
+  "not", "are", "was", "has", "can", "use", "add", "set", "get", "keep", "avoid",
+  "only", "its", "all", "new", "old", "also", "instead", "without", "before", "after",
+]);
+
+function tokenizeFindingTitle(title: string): Set<string> {
+  const tokens = title
+    .replace(/^\[P[0-3]\]\s*/, "")
+    .toLowerCase()
+    .split(/[^a-z0-9_]+/)
+    .filter((token) => token.length >= 3 && !TITLE_STOPWORDS.has(token));
+  return new Set(tokens);
+}
+
+/**
+ * True when two findings on the same file sit within a few lines of each other
+ * and share at least half of their distinctive title terms (minimum 2).
+ * Catches reworded duplicates across re-runs without suppressing distinct bugs.
+ */
+export function isNearDuplicateFinding(
+  candidate: { filePath?: string; lineRange?: { start: number; end: number }; title: string },
+  existing: { filePath?: string; line?: number; title: string },
+): boolean {
+  if (!candidate.filePath || !existing.filePath || candidate.filePath !== existing.filePath) {
+    return false;
+  }
+  if (!candidate.lineRange || existing.line == null) return false;
+  if (
+    existing.line < candidate.lineRange.start - NEAR_DUPLICATE_LINE_TOLERANCE ||
+    existing.line > candidate.lineRange.end + NEAR_DUPLICATE_LINE_TOLERANCE
+  ) {
+    return false;
+  }
+  const a = tokenizeFindingTitle(candidate.title);
+  const b = tokenizeFindingTitle(existing.title);
+  const minSize = Math.min(a.size, b.size);
+  if (minSize < 2) return false;
+  let shared = 0;
+  for (const token of a) {
+    if (b.has(token)) shared++;
+  }
+  return shared >= 2 && shared / minSize >= 0.4;
+}
+
+/**
+ * Find an unresolved Hodor discussion that already covers `finding`, either by
+ * exact fingerprint or by near-duplicate file/line + title overlap.
+ */
+export function findMatchingOpenDiscussion(
+  finding: ReviewFinding,
+  discussions: readonly HodorDiscussion[],
+  workspacePath?: string | null,
+): HodorDiscussion | null {
+  const fingerprint = getFindingFingerprint(finding, workspacePath);
+  for (const discussion of discussions) {
+    if (discussion.resolved) continue;
+    if (getDiscussionFingerprint(discussion.body) === fingerprint) return discussion;
+  }
+  const filePath = relativizeWorkspacePath(
+    finding.code_location.absolute_file_path,
+    workspacePath ?? undefined,
+  );
+  for (const discussion of discussions) {
+    if (discussion.resolved) continue;
+    const parsed = parseDiscussionFinding(discussion);
+    if (!parsed) continue;
+    if (
+      isNearDuplicateFinding(
+        { filePath, lineRange: finding.code_location.line_range, title: finding.title },
+        { filePath: discussion.filePath, line: discussion.line, title: parsed.title },
+      )
+    ) {
+      return discussion;
+    }
+  }
+  return null;
+}
 
 export function getFindingFingerprint(
   finding: ReviewFinding,
@@ -317,10 +396,19 @@ export function mergeReviewStateFindings(
     }
   }
 
+  const matchedOpenFingerprints = new Set<string>();
   const currentFingerprints = new Set<string>();
   for (const finding of currentFindings) {
     const fingerprint = getFindingFingerprint(finding, workspacePath);
     currentFingerprints.add(fingerprint);
+    const matchedOpen = findMatchingOpenDiscussion(finding, discussions, workspacePath);
+    if (matchedOpen) {
+      const matchedFp = getDiscussionFingerprint(matchedOpen.body);
+      if (matchedFp) {
+        matchedOpenFingerprints.add(matchedFp);
+        currentFingerprints.add(matchedFp);
+      }
+    }
     if (
       suppressResolvedCurrent &&
       resolvedFingerprints.has(fingerprint) &&
@@ -349,7 +437,12 @@ export function mergeReviewStateFindings(
   for (const discussion of discussions) {
     if (discussion.resolved) continue;
     const finding = parseDiscussionFinding(discussion);
-    if (finding && !merged.has(finding.fingerprint) && !fixedFingerprints.has(finding.fingerprint)) {
+    if (
+      finding &&
+      !merged.has(finding.fingerprint) &&
+      !matchedOpenFingerprints.has(finding.fingerprint) &&
+      !fixedFingerprints.has(finding.fingerprint)
+    ) {
       merged.set(finding.fingerprint, finding);
     }
   }
