@@ -192,6 +192,26 @@ describe("formatReviewSummary", () => {
     expect(summary).toContain("Posted     nothing new (review reused)");
     expect(summary).toContain("Cost       $0.0000 · no LLM request (review reused)");
   });
+
+  it("reports a skipped stale-head post and a clean GitLab snapshot delta", () => {
+    const summary = formatReviewSummary({
+      ...gitlabPostSummary(),
+      metrics: { ...CODEMODE_METRICS, reviewMode: "snapshot", snapshotDelta: true },
+      delivery: {
+        kind: "posted",
+        result: {
+          success: true,
+          platform: "gitlab",
+          summaryPosted: false,
+          staleHead: true,
+          staleHeadCurrentSha: "abcdef1234567890abcdef1234567890abcdef12",
+        },
+      },
+      warnings: [],
+    });
+    expect(summary).toContain("(snapshot delta since the last review, history rewritten)");
+    expect(summary).toContain("\nPosted     skipped (MR moved to abcdef12)\n");
+  });
 });
 
 describe("createTraceRenderer", () => {

@@ -103,6 +103,8 @@ export interface ReviewMetrics {
   diffBytes?: number;
   /** True when the diff was embedded in the prompt; false when served through git_diff. */
   diffEmbedded?: boolean;
+  /** True when a rewritten GitLab branch was reviewed as a clean snapshot delta rather than a full MR diff. */
+  snapshotDelta?: boolean;
   reused?: boolean;
   /** Whether the single-turn tiny-diff fast path gated tools to submit_review. */
   fastPath?: boolean;
@@ -188,4 +190,8 @@ export interface PostCommentResult {
   fixedAwaiting?: number;
   reviewFindings?: ReviewStateFinding[];
   reviewStateComplete?: boolean;
+  /** True when publication was skipped because the MR moved to a newer commit while the review ran. */
+  staleHead?: boolean;
+  /** Current MR head SHA observed when skipping publication for a stale head. */
+  staleHeadCurrentSha?: string;
 }

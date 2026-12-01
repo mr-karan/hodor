@@ -65,7 +65,7 @@ describe("GitLab review publication", () => {
       prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
       review: review([]),
       reviewStyle: "hybrid",
-      headSha: "d".repeat(40),
+      headSha: "b".repeat(40),
     });
 
     expect(result.success).toBe(true);
@@ -182,7 +182,7 @@ describe("GitLab review publication", () => {
       prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
       review: review([]),
       reviewStyle: "hybrid",
-      headSha: "d".repeat(40),
+      headSha: "b".repeat(40),
       cacheMarker,
     });
     const summaryCall = mocks.exec.mock.calls.find((call) => {
@@ -198,7 +198,7 @@ describe("GitLab review publication", () => {
       prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
       review: review([]),
       reviewStyle: "hybrid",
-      headSha: "d".repeat(40),
+      headSha: "b".repeat(40),
       skipSummary: true,
     });
 
@@ -364,7 +364,7 @@ describe("GitLab review publication", () => {
       prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
       review: review([]),
       reviewStyle: "hybrid",
-      headSha: "d".repeat(40),
+      headSha: "b".repeat(40),
       reviewMode: "full",
     });
 
@@ -557,7 +557,7 @@ describe("GitLab review publication", () => {
       prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
       review: review([]),
       reviewStyle: "hybrid",
-      headSha: "d".repeat(40),
+      headSha: "b".repeat(40),
     });
 
     expect(result.success).toBe(true);
@@ -565,7 +565,7 @@ describe("GitLab review publication", () => {
     const writes = notesWrites();
     expect(writes).toHaveLength(2);
     expect(writes[0].args).toContain("POST");
-    expect(writes[0].input).toContain("**Reviewed commit:** `dddddddd`");
+    expect(writes[0].input).toContain("**Reviewed commit:** `bbbbbbbb`");
     expect(writes[1].args).toContain("PUT");
     expect(writes[1].args.some((arg) => arg.endsWith("/notes/7"))).toBe(true);
     expect(writes[1].input).toBe(JSON.stringify({
@@ -583,7 +583,7 @@ describe("GitLab review publication", () => {
       prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
       review: review([]),
       reviewStyle: "hybrid",
-      headSha: "d".repeat(40),
+      headSha: "b".repeat(40),
     });
 
     expect(result.success).toBe(true);
@@ -599,7 +599,7 @@ describe("GitLab review publication", () => {
       prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
       review: review([finding]),
       reviewStyle: "hybrid",
-      headSha: "d".repeat(40),
+      headSha: "b".repeat(40),
       workspacePath: "/workspace",
       skipSummary: true,
       skipInline: true,
@@ -609,6 +609,52 @@ describe("GitLab review publication", () => {
     expect(result.summaryPosted).toBe(false);
     expect(notesWrites()).toEqual([]);
     expect(mocks.execJson.mock.calls.some((call) => (call[1] as string[]).includes("--method"))).toBe(false);
+  });
+
+  it("skips publication cleanly when the MR head moved while the review ran", async () => {
+    mockNotesApi();
+    const { postReviewStructured } = await import("../src/publisher.js");
+
+    const result = await postReviewStructured({
+      prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
+      review: review([finding]),
+      reviewStyle: "hybrid",
+      headSha: "d".repeat(40),
+      workspacePath: "/workspace",
+      commitStatus: true,
+    });
+
+    expect(result).toEqual({
+      success: true,
+      platform: "gitlab",
+      mrNumber: 42,
+      summaryPosted: false,
+      staleHead: true,
+      staleHeadCurrentSha: "b".repeat(40),
+    });
+    expect(mocks.exec).not.toHaveBeenCalled();
+  });
+
+  it("uses CI_MERGE_REQUEST_SOURCE_BRANCH_SHA on merged-results pipelines when checking head staleness", async () => {
+    vi.stubEnv("GITLAB_CI", "true");
+    vi.stubEnv("CI_MERGE_REQUEST_SOURCE_BRANCH_SHA", "b".repeat(40));
+    try {
+      mockNotesApi();
+      const { postReviewStructured } = await import("../src/publisher.js");
+
+      const result = await postReviewStructured({
+        prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
+        review: review([]),
+        reviewStyle: "hybrid",
+        headSha: "d".repeat(40),
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.staleHead).toBeUndefined();
+      expect(result.summaryPosted).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

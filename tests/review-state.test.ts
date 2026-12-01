@@ -268,6 +268,15 @@ describe("selectVerifiedFixes", () => {
     }).rejected).toEqual([{ id: outsideDiff.fingerprint, reason: "unknown id" }]);
   });
 
+  it("accepts ids wrapped with [id:...] or id: prefixes", () => {
+    expect(
+      selectVerifiedFixes([`[id:${inDiff.id}]`], candidates, {
+        changedFiles: ["src/app.ts"],
+        currentFingerprints: new Set(),
+      }),
+    ).toEqual({ accepted: [inDiff.fingerprint], rejected: [] });
+  });
+
   it("drops an id whose finding this review reported again", () => {
     const result = selectVerifiedFixes([inDiff.id], candidates, {
       changedFiles: ["src/app.ts"],

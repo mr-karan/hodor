@@ -245,7 +245,7 @@ describe("postReviewStructured", () => {
         overall_explanation: "No issues found.",
       },
       reviewStyle: "hybrid",
-      headSha: "dddddddddddddddddddddddddddddddddddddddd",
+      headSha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     });
 
     expect(result.success).toBe(true);
@@ -376,6 +376,33 @@ describe("filterEmbeddedDiff", () => {
     expect(filtered).toContain(DIFF_HEADER("AGENTS.md"));
     expect(filtered).toContain(DIFF_HEADER("src/CLAUDE.md"));
     expect(filtered).toContain(rename);
+  });
+
+  it("strips generated, vendor, minified, snapshot, and additional lockfiles", () => {
+    const raw =
+      DIFF_HEADER("src/handler.go") +
+      DIFF_HEADER("proto/order.pb.go") +
+      DIFF_HEADER("py/order_pb2.py") +
+      DIFF_HEADER("src/api.generated.ts") +
+      DIFF_HEADER("src/types.gen.ts") +
+      DIFF_HEADER("vendor/pkg/lib.go") +
+      DIFF_HEADER("dist/app.min.js") +
+      DIFF_HEADER("tests/__snapshots__/ui.snap") +
+      DIFF_HEADER("bun.lock") +
+      DIFF_HEADER("uv.lock");
+    const { filtered, skippedFiles } = filterEmbeddedDiff(raw);
+    expect(skippedFiles).toEqual([
+      "proto/order.pb.go",
+      "py/order_pb2.py",
+      "src/api.generated.ts",
+      "src/types.gen.ts",
+      "vendor/pkg/lib.go",
+      "dist/app.min.js",
+      "tests/__snapshots__/ui.snap",
+      "bun.lock",
+      "uv.lock",
+    ]);
+    expect(filtered).toBe(DIFF_HEADER("src/handler.go"));
   });
 
   it("handles empty diff", () => {

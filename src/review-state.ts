@@ -212,7 +212,11 @@ export function selectVerifiedFixes(
   const accepted: string[] = [];
   const rejected: Array<{ id: string; reason: FixRejectionReason }> = [];
   for (const id of ids) {
-    const candidate = candidatesById.get(id.trim().toLowerCase());
+    const normalizedId = id
+      .trim()
+      .replace(/^\[?(?:fix_)?id:([^\]\s]+)\]?$/i, "$1")
+      .toLowerCase();
+    const candidate = candidatesById.get(normalizedId);
     if (!candidate) {
       rejected.push({ id, reason: "unknown id" });
     } else if (accepted.includes(candidate.fingerprint)) {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import { parseReviewFromAssistantText } from "../src/review-recovery.js";
-import { SUBMIT_REVIEW_SCHEMA, validateReviewOutput } from "../src/review.js";
+import { normalizeOptionalFields, SUBMIT_REVIEW_SCHEMA, validateReviewOutput } from "../src/review.js";
 import type { ReviewOutput } from "../src/types.js";
 
 function finding(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -29,14 +29,14 @@ function viaText(value: unknown): ReviewOutput | null {
   return parseReviewFromAssistantText(JSON.stringify(value));
 }
 
-// Mirrors the tool path: Pi's validateToolArguments, then hodor checks.
+// Mirrors the tool path: Pi's validateToolArguments, then hodor normalization and checks.
 function viaTool(value: unknown): ReviewOutput | null {
   try {
     const args = validateToolArguments(
       { name: "submit_review", parameters: SUBMIT_REVIEW_SCHEMA } as never,
       { name: "submit_review", arguments: value } as never,
     );
-    return validateReviewOutput(args as ReviewOutput);
+    return validateReviewOutput(normalizeOptionalFields(args) as ReviewOutput);
   } catch {
     return null;
   }
@@ -48,6 +48,7 @@ describe("submit_review text fallback agrees with the tool path", () => {
     ["optional fields set", payload({ existing_code: "a()", suggestion: "b()" })],
     ["optional fields null", payload({ existing_code: null, suggestion: null })],
     ["only suggestion null", payload({ suggestion: null })],
+    ["empty existing_code and suggestion", payload({ existing_code: "", suggestion: "" })],
     ["resolved_findings set", { ...payload(), resolved_findings: ["57a2a375"] }],
     ["resolved_findings null", { ...payload(), resolved_findings: null }],
     ["resolved_findings as one string", { ...payload(), resolved_findings: "57a2a375" }],
@@ -62,7 +63,6 @@ describe("submit_review text fallback agrees with the tool path", () => {
     ["title is an object", payload({ title: { text: "x" } })],
     ["findings is not an array", { ...payload(), findings: "none" }],
     ["unknown finding property", payload({ extra: true })],
-    ["empty suggestion", payload({ suggestion: "" })],
     ["empty resolved_findings id", { ...payload(), resolved_findings: [""] }],
     ["resolved_findings is an object", { ...payload(), resolved_findings: { id: "57a2a375" } }],
     ["relative path", payload({

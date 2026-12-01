@@ -87,7 +87,7 @@ describe("resolveReviewBaseSha", () => {
 });
 
 describe("getReviewDiffArgs", () => {
-  it("uses the current GitLab MR base after a rewritten review history", () => {
+  it("uses the current GitLab MR base after a rewritten review history without a clean snapshot delta", () => {
     expect(getReviewDiffArgs({
       platform: "gitlab",
       targetBranch: "main",
@@ -96,6 +96,19 @@ describe("getReviewDiffArgs", () => {
       reviewDiffMode: "snapshot",
     })).toEqual([
       "--no-pager", "diff", "2".repeat(40), "HEAD",
+    ]);
+  });
+
+  it("uses snapshotDiffFrom on GitLab when a clean rewritten delta base is available", () => {
+    expect(getReviewDiffArgs({
+      platform: "gitlab",
+      targetBranch: "main",
+      diffBaseSha: "2".repeat(40),
+      previousReviewSha: "1".repeat(40),
+      reviewDiffMode: "snapshot",
+      snapshotDiffFrom: "3".repeat(40),
+    })).toEqual([
+      "--no-pager", "diff", "3".repeat(40), "HEAD",
     ]);
   });
 

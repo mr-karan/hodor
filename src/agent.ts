@@ -42,6 +42,7 @@ import {
 import { createCodemodeLimitsExtension, type CodemodeLimits } from "./codemode-limits.js";
 import { formatMetricsMarkdown } from "./metrics.js";
 import {
+  normalizeOptionalFields,
   SUBMIT_REVIEW_CONSTRAINED_SAMPLING,
   SUBMIT_REVIEW_SCHEMA,
   validateReviewOutput,
@@ -607,11 +608,16 @@ export async function reviewPr(opts: {
     }
 
     // Prefer the latest reviewed commit. Preserve three-dot semantics while it
-    // is an ancestor; after a force-push/rebase, use a direct snapshot delta.
+    // is an ancestor; after a force-push/rebase, isolate the pure author delta
+    // when possible (same merge-base amend, or clean in-memory merge-tree).
     const previousReviewBase = full || localMode
       ? null
-      : await findLatestReviewBase(notes.hodor, workspacePath);
+      : await findLatestReviewBase(notes.hodor, workspacePath, {
+          currentBaseSha: reviewBaseSha,
+          targetBranchSha: guidanceSnapshotSha,
+        });
     const previousReviewSha = previousReviewBase?.sha ?? null;
+    const snapshotDiffFrom = previousReviewBase?.diffFrom ?? null;
     let reviewMode: ReviewDiffMode = localMode
       ? "local"
       : previousReviewBase?.mode ?? "full";
@@ -629,6 +635,7 @@ export async function reviewPr(opts: {
     let reviewDiff: string | null = null;
     let diffStats: DiffStats | null = null;
     let changedFiles: string[] = [];
+    let skippedFiles: string[] = [];
     let guidanceChangedPaths: string[] = [];
     try {
       const diffArgs = getReviewDiffArgs({
@@ -637,6 +644,7 @@ export async function reviewPr(opts: {
         diffBaseSha,
         previousReviewSha,
         reviewDiffMode: previousReviewBase?.mode,
+        snapshotDiffFrom,
         localMode,
       });
       const { stdout: rawDiff } = await exec("git", diffArgs, { cwd: workspacePath });
@@ -645,7 +653,8 @@ export async function reviewPr(opts: {
       ], { cwd: workspacePath });
       guidanceChangedPaths = getChangedPaths(changedPaths);
       rawReviewDiff = rawDiff;
-      const { filtered: filteredDiff, skippedFiles } = filterEmbeddedDiff(rawDiff);
+      const { filtered: filteredDiff, skippedFiles: filteredOut } = filterEmbeddedDiff(rawDiff);
+      skippedFiles = filteredOut;
       if (skippedFiles.length > 0) {
         logger.info(`Filtered ${skippedFiles.length} file(s) from embedded diff: ${skippedFiles.join(", ")}`);
       }
@@ -742,6 +751,11 @@ export async function reviewPr(opts: {
       };
     if (context) logger.info(`Review context: ${JSON.stringify(context)}`);
 
+    // Codemode scripts run in a QuickJS sandbox that can only call the
+    // session's tools, which are Hodor's confined ones.
+    const useCodemode = codemode && !singleTurn;
+    if (useCodemode) logger.info("Codemode enabled");
+
     // Build the dynamic review task sent as the first user message.
     const prompt = buildPrReviewPrompt({
       prUrl: prUrl ?? `local diff (against ${targetBranch})`,
@@ -752,9 +766,12 @@ export async function reviewPr(opts: {
       embeddedDiff,
       previousReviewSha,
       reviewDiffMode: reviewMode,
+      snapshotDiffFrom,
       changedFiles,
+      skippedFiles,
       localMode,
       singleTurn,
+      codemode: useCodemode,
       findingThreads,
     });
 
@@ -769,10 +786,6 @@ export async function reviewPr(opts: {
     });
     const skillPaths = [join(workspacePath, ".agents", "skills")]
       .filter((p) => existsSync(p));
-    // Codemode scripts run in a QuickJS sandbox that can only call the
-    // session's tools, which are Hodor's confined ones.
-    const useCodemode = codemode && !singleTurn;
-    if (useCodemode) logger.info("Codemode enabled");
     const resourceLoader = await createReviewResourceLoader({
       cwd: workspacePath,
       agentDir: getAgentDir(),
@@ -818,7 +831,7 @@ export async function reviewPr(opts: {
         }
 
         try {
-          submittedReview = validateReviewOutput(params as ReviewOutput);
+          submittedReview = validateReviewOutput(normalizeOptionalFields(params) as ReviewOutput);
         } catch (err) {
           logger.warn(`Invalid submit_review payload: ${err instanceof Error ? err.message : err}`);
           throw err;
@@ -1078,7 +1091,7 @@ export async function reviewPr(opts: {
     // checked-out file, correcting model line-number errors before posting.
     const { review: locatedReview, stats: locationStats } = resolveReviewLocations(rawReview, {
       trackedTree: reviewToolset.tree,
-      diffText: embeddedDiff,
+      diffText: reviewDiff,
     });
     if (locationStats.corrected > 0 || locationStats.unmatched > 0) {
       logger.info(
@@ -1139,6 +1152,7 @@ export async function reviewPr(opts: {
       diffDeletions: diffStats?.deletions ?? 0,
       diffBytes: diffStats?.bytes ?? 0,
       diffEmbedded: embeddedDiff != null,
+      ...(snapshotDiffFrom ? { snapshotDelta: true } : {}),
       reused: false,
       fastPath: singleTurn,
     };
@@ -1149,6 +1163,7 @@ export async function reviewPr(opts: {
       model,
       outcome: "reviewed",
       reviewMode: metrics.reviewMode,
+      ...(snapshotDiffFrom ? { snapshotDelta: true } : {}),
       reasoningEffort: metrics.reasoningEffort,
       fastPath: singleTurn,
       reused: false,
@@ -1175,6 +1190,8 @@ export async function reviewPr(opts: {
       ? buildReviewCacheMarker(reviewCacheKey, review, workspacePath)
       : null;
 
+    const isRebasedFullGitlab = platform === "gitlab" && reviewMode === "snapshot" && !snapshotDiffFrom;
+
     return {
       review,
       metricsFooter,
@@ -1186,8 +1203,8 @@ export async function reviewPr(opts: {
       range: {
         headSha,
         targetBranch,
-        // A rebased GitLab MR is reviewed against the MR base, not the old SHA.
-        baseSha: previousReviewSha && !(platform === "gitlab" && reviewMode === "snapshot")
+        // A rebased GitLab MR that fell back to a full diff is reviewed against the MR base, not the old SHA.
+        baseSha: previousReviewSha && !isRebasedFullGitlab
           ? previousReviewSha
           : reviewBaseSha,
       },

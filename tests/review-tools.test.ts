@@ -455,6 +455,24 @@ describe("grep", () => {
     expect(output).toContain("[5 matches limit reached. Use limit=10 for more, or refine pattern]");
   });
 
+  it("records inspectedFiles for single-file grep but not directory-wide grep", async () => {
+    const fresh = await createReviewToolset({ workspacePath: repo, reviewDiff });
+    try {
+      const grepTool = fresh.definitions.find((d) => d.name === "grep");
+      if (!grepTool) throw new Error("grep tool missing");
+      await grepTool.execute("1", { pattern: "needle", path: "src" }, undefined, undefined, {} as never);
+      expect(fresh.inspectedFiles.has("src/util.ts")).toBe(false);
+
+      await grepTool.execute("2", { pattern: "needle", path: "src/util.ts" }, undefined, undefined, {} as never);
+      expect(fresh.inspectedFiles.has("src/util.ts")).toBe(true);
+
+      await grepTool.execute("3", { pattern: "no-such-string", path: "src/app.ts" }, undefined, undefined, {} as never);
+      expect(fresh.inspectedFiles.has("src/app.ts")).toBe(true);
+    } finally {
+      fresh.dispose();
+    }
+  });
+
   it("rejects paths and globs that leave the tracked tree", async () => {
     await expect(call("grep", { pattern: "x", path: "/etc" })).rejects.toThrow(/outside the repository/);
     await expect(call("grep", { pattern: "x", path: "../repo2" })).rejects.toThrow(/outside the repository/);

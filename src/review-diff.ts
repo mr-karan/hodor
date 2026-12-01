@@ -9,6 +9,14 @@ export type ReviewDiffMode = "full" | "incremental" | "snapshot" | "local" | "re
 export interface PreviousReviewBase {
   sha: string;
   mode: "incremental" | "snapshot";
+  /**
+   * Commit or virtual merge-tree SHA to diff against HEAD when a rewritten
+   * branch's delta can be isolated without target-branch commits (same base
+   * amend/squash, or a clean in-memory 3-way rebase via `git merge-tree`).
+   * Undefined on GitLab when history cannot be cleanly isolated, in which case
+   * Hodor falls back to reviewing the full MR diff against the current base.
+   */
+  diffFrom?: string;
 }
 
 export interface ReviewDiffArgsOptions {
@@ -17,6 +25,8 @@ export interface ReviewDiffArgsOptions {
   diffBaseSha?: string | null;
   previousReviewSha?: string | null;
   reviewDiffMode?: ReviewDiffMode;
+  /** Clean diff base for a rewritten branch (same-base amend or merge-tree SHA). */
+  snapshotDiffFrom?: string | null;
   localMode?: boolean;
 }
 
@@ -30,9 +40,8 @@ export interface DiffStats {
 /**
  * Build the git diff arguments used by both the embedded diff and the prompt.
  *
- * A rewritten GitLab MR branch must be compared with the current MR base. The
- * previously reviewed SHA is from the old branch history; diffing from it
- * directly also includes target-branch commits brought in by a rebase.
+ * A rewritten GitLab MR branch falls back to the current MR base unless a clean
+ * delta base (`snapshotDiffFrom`) was computed without target-branch commits.
  */
 export function getReviewDiffArgs(options: ReviewDiffArgsOptions): string[] {
   const {
@@ -41,13 +50,15 @@ export function getReviewDiffArgs(options: ReviewDiffArgsOptions): string[] {
     diffBaseSha,
     previousReviewSha,
     reviewDiffMode,
+    snapshotDiffFrom,
     localMode = false,
   } = options;
-  const rebasedGitlabReview = platform === "gitlab" && reviewDiffMode === "snapshot";
+  const rebasedGitlabReview =
+    platform === "gitlab" && reviewDiffMode === "snapshot" && !snapshotDiffFrom;
 
   if (previousReviewSha && !rebasedGitlabReview) {
     return reviewDiffMode === "snapshot"
-      ? ["--no-pager", "diff", previousReviewSha, "HEAD"]
+      ? ["--no-pager", "diff", snapshotDiffFrom ?? previousReviewSha, "HEAD"]
       : ["--no-pager", "diff", `${previousReviewSha}...HEAD`];
   }
   if (localMode) return ["--no-pager", "diff", targetBranch];
@@ -85,9 +96,74 @@ export function getHodorReviewShaCandidates(
   return [...new Set(candidates.map(({ sha }) => sha))];
 }
 
+const HEX_SHA_RE = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
+
+/**
+ * Isolate a rewritten branch's pure delta since `previousSha` without including
+ * target-branch commits:
+ * 1. If `previousSha` and `HEAD` share the same merge-base with the target
+ *    branch (amend/squash force-push without rebase), diff directly from
+ *    `previousSha`.
+ * 2. If the branch was rebased onto a newer target commit (`currentBaseSha`),
+ *    compute an in-memory 3-way merge of `previousSha` onto `currentBaseSha`
+ *    via `git merge-tree --write-tree --merge-base`. When clean, diffing that
+ *    virtual tree against `HEAD` cancels out all target-branch commits and all
+ *    unchanged rebased hunks.
+ * Returns undefined on merge conflicts or missing history so callers fall back
+ * to the full MR diff.
+ */
+export async function resolveRewrittenSnapshotDiffFrom(opts: {
+  workspacePath: string;
+  previousSha: string;
+  currentBaseSha: string;
+  targetBranchSha: string;
+}): Promise<string | undefined> {
+  const { workspacePath, previousSha, currentBaseSha, targetBranchSha } = opts;
+  let oldBase: string;
+  try {
+    const { stdout } = await exec("git", ["merge-base", previousSha, targetBranchSha], {
+      cwd: workspacePath,
+    });
+    oldBase = stdout.trim();
+  } catch {
+    return undefined;
+  }
+  if (!HEX_SHA_RE.test(oldBase)) return undefined;
+
+  if (oldBase === currentBaseSha) {
+    logger.info(
+      `Rewritten branch shares merge base ${currentBaseSha.slice(0, 8)}; diffing directly from ${previousSha.slice(0, 8)}`,
+    );
+    return previousSha;
+  }
+
+  try {
+    const { stdout } = await exec(
+      "git",
+      ["merge-tree", "--write-tree", "--merge-base", oldBase, previousSha, currentBaseSha],
+      { cwd: workspacePath },
+    );
+    const treeSha = stdout.split(/\r?\n/, 1)[0]?.trim() ?? "";
+    if (!HEX_SHA_RE.test(treeSha)) return undefined;
+    logger.info(
+      `Computed clean rebased snapshot tree ${treeSha.slice(0, 8)} (${oldBase.slice(0, 8)} -> ${currentBaseSha.slice(0, 8)}); reviewing delta only`,
+    );
+    return treeSha;
+  } catch {
+    logger.info(
+      `Rebased branch (${oldBase.slice(0, 8)} -> ${currentBaseSha.slice(0, 8)}) has merge conflicts or unsupported merge-tree; falling back to full MR diff`,
+    );
+    return undefined;
+  }
+}
+
 export async function findLatestReviewBase(
   notes: readonly TrustedHodorNote[],
   workspacePath: string,
+  options?: {
+    currentBaseSha?: string | null;
+    targetBranchSha?: string | null;
+  },
 ): Promise<PreviousReviewBase | null> {
   const candidates = getHodorReviewShaCandidates(notes);
   if (candidates.length === 0) return null;
@@ -119,10 +195,19 @@ export async function findLatestReviewBase(
         });
         return { sha, mode: "incremental" };
       } catch {
+        const diffFrom =
+          options?.currentBaseSha && options?.targetBranchSha
+            ? await resolveRewrittenSnapshotDiffFrom({
+                workspacePath,
+                previousSha: sha,
+                currentBaseSha: options.currentBaseSha,
+                targetBranchSha: options.targetBranchSha,
+              })
+            : undefined;
         logger.info(
           `Previous review SHA ${sha.slice(0, 8)} is not an ancestor; using snapshot delta`,
         );
-        return { sha, mode: "snapshot" };
+        return diffFrom ? { sha, mode: "snapshot", diffFrom } : { sha, mode: "snapshot" };
       }
     } catch {
       logger.info(
@@ -201,7 +286,9 @@ const GUIDANCE_FILE_PATTERN = /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/;
 
 const DIFF_SKIP_PATTERNS: RegExp[] = [
   /(?:^|\/)testdata\//,
-  /(?:^|\/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|go\.sum|Cargo\.lock|poetry\.lock|Gemfile\.lock|composer\.lock)$/,
+  /(?:^|\/)vendor\//,
+  /(?:^|\/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lock|go\.sum|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|flake\.lock)$/,
+  /(?:\.pb\.go|_pb2\.py|\.generated\.[^/]+|\.gen\.(?:ts|tsx|js|go)|\.snap|\.min\.(?:js|css)|\.js\.map|\.css\.map)$/,
   /\.mdx?$/,
 ];
 

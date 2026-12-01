@@ -238,6 +238,17 @@ export function resolveReviewLocations(
     return result;
   };
 
+  const withoutSuggestion = <T extends { suggestion?: string }>(finding: T): T => {
+    if (finding.suggestion === undefined) return finding;
+    const { suggestion: _omitted, ...rest } = finding;
+    return rest as T;
+  };
+
+  const isNoopSuggestion = (suggestion: string | undefined, existingCode: string): boolean => {
+    if (suggestion === undefined) return false;
+    return suggestion.replace(/\r\n/g, "\n").trim() === existingCode.replace(/\r\n/g, "\n").trim();
+  };
+
   const findings = review.findings.map((finding) => {
     stats.total++;
     const { existing_code: existingCode, code_location: loc } = finding;
@@ -252,7 +263,7 @@ export function resolveReviewLocations(
       logger.warn(
         `Location resolution: cannot use ${loc.absolute_file_path} for "${finding.title}" (${file.reason}); keeping model range`,
       );
-      return finding;
+      return withoutSuggestion(finding);
     }
     const fileContent = file.content;
 
@@ -275,17 +286,22 @@ export function resolveReviewLocations(
       logger.info(
         `Location resolution: corrected "${finding.title}" ${loc.line_range.start}-${loc.line_range.end} -> ${result.start}-${result.end}`,
       );
-      return {
+      const updated = {
         ...finding,
         code_location: { ...loc, line_range: { start: result.start, end: result.end } },
       };
+      return isNoopSuggestion(updated.suggestion, existingCode) ? withoutSuggestion(updated) : updated;
     }
     if (result.status === "unmatched") {
       logger.warn(
         `Location resolution: snippet not found for "${finding.title}" in ${loc.absolute_file_path}; keeping model range ${loc.line_range.start}-${loc.line_range.end}`,
       );
+      if (finding.suggestion !== undefined) {
+        logger.info(`Location resolution: omitting unverified suggestion for "${finding.title}"`);
+      }
+      return withoutSuggestion(finding);
     }
-    return finding;
+    return isNoopSuggestion(finding.suggestion, existingCode) ? withoutSuggestion(finding) : finding;
   });
 
   return { review: { ...review, findings }, stats };

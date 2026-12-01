@@ -72,7 +72,8 @@ export function normalizeOptionalFields(value: unknown): unknown {
     if (!isRecord(finding)) return finding;
     return Object.fromEntries(
       Object.entries(finding).filter(
-        ([key, fieldValue]) => !(NULLABLE_FINDING_FIELDS.includes(key) && fieldValue === null),
+        ([key, fieldValue]) =>
+          !(NULLABLE_FINDING_FIELDS.includes(key) && (fieldValue === null || fieldValue === "")),
       ),
     );
   });

@@ -287,6 +287,33 @@ export async function postReviewStructured(opts: {
     };
   }
 
+  // If the MR moved to a newer commit while this review ran, posting against the
+  // newer diff_refs fails inline anchoring and collapses the newer run's summary.
+  const expectedHeadSha =
+    process.env.GITLAB_CI === "true" &&
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA &&
+    isCommitSha(process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA)
+      ? process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA
+      : headSha;
+  if (
+    expectedHeadSha &&
+    isCommitSha(expectedHeadSha) &&
+    isCommitSha(diffRefs.head_sha) &&
+    diffRefs.head_sha !== expectedHeadSha
+  ) {
+    logger.warn(
+      `Skipping publication for MR !${parsed.prNumber}: MR head moved from ${expectedHeadSha.slice(0, 8)} to ${diffRefs.head_sha.slice(0, 8)} while this review ran`,
+    );
+    return {
+      success: true,
+      platform: "gitlab",
+      mrNumber: parsed.prNumber,
+      summaryPosted: false,
+      staleHead: true,
+      staleHeadCurrentSha: diffRefs.head_sha,
+    };
+  }
+
   const existingByFingerprint = new Map<string, Set<string>>();
   let discussions: HodorDiscussion[] = [];
   let discussionListingFailed = false;

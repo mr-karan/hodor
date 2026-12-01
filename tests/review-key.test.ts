@@ -128,7 +128,8 @@ function fixedReply(key: ReviewKey | null, fingerprint: string, sha: string) {
   };
 }
 
-function serveGitlabMr(state: { notes?: unknown[]; discussions?: unknown[]; newNoteId?: number }): void {
+function serveGitlabMr(state: { notes?: unknown[]; discussions?: unknown[]; newNoteId?: number; headSha?: string }): void {
+  const head = state.headSha ?? HEAD;
   mocks.exec.mockReset();
   mocks.execJson.mockReset();
   mocks.exec.mockImplementation(async (_cmd: string, args: string[]) => {
@@ -142,12 +143,12 @@ function serveGitlabMr(state: { notes?: unknown[]; discussions?: unknown[]; newN
     }
     return { stdout: "", stderr: "" };
   });
-  const version = addedFileVersion({ base_sha: "a".repeat(40), head_sha: HEAD, start_sha: "c".repeat(40) }, "src/db.ts", 40);
+  const version = addedFileVersion({ base_sha: "a".repeat(40), head_sha: head, start_sha: "c".repeat(40) }, "src/db.ts", 40);
   mocks.execJson.mockImplementation(async (_cmd: string, args: string[]) => {
     if (answerVersion(args[1], version)) return answerVersion(args[1], version);
     if (args.includes("user")) return BOT;
     if (args.some((arg) => arg.endsWith("/merge_requests/42"))) {
-      return { diff_refs: { base_sha: "a".repeat(40), head_sha: HEAD, start_sha: "c".repeat(40) } };
+      return { diff_refs: { base_sha: "a".repeat(40), head_sha: head, start_sha: "c".repeat(40) } };
     }
     return {};
   });
@@ -358,7 +359,7 @@ describe("a keyed run reads back what it wrote", () => {
   it("recognizes its own GitLab summary, finding, fixed reply, and superseded summary", async () => {
     const cacheKey = "e".repeat(64);
     const first = reviewOf([sqlFinding], "The query is injectable.");
-    serveGitlabMr({ newNoteId: 500, notes: [defaultSummary] });
+    serveGitlabMr({ newNoteId: 500, notes: [defaultSummary], headSha: FIRST });
     await postReviewStructured({
       prUrl: PR_URL,
       review: first,
@@ -386,7 +387,7 @@ describe("a keyed run reads back what it wrote", () => {
     const candidates = buildFixCandidates(threads);
     expect(candidates.map((candidate) => candidate.title)).toEqual([sqlFinding.title]);
 
-    serveGitlabMr({ newNoteId: 502, notes: afterFirst, discussions: [{ id: "sql", notes: [root] }] });
+    serveGitlabMr({ newNoteId: 502, notes: afterFirst, discussions: [{ id: "sql", notes: [root] }], headSha: SECOND });
     const second = await postReviewStructured({
       prUrl: PR_URL,
       review: reviewOf([], "The query is parameterized now.", [candidates[0].fingerprint]),

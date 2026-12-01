@@ -241,13 +241,17 @@ function plural(count: number, singular: string, pluralForm = `${singular}s`): s
   return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
-function describeMode(mode: ReviewMetrics["reviewMode"], platform: Platform | "local"): string {
+function describeMode(
+  mode: ReviewMetrics["reviewMode"],
+  platform: Platform | "local",
+  snapshotDelta?: boolean,
+): string {
   const change = platform === "gitlab" ? "MR" : "PR";
   switch (mode) {
     case "incremental":
       return "incremental since the last review";
     case "snapshot":
-      return platform === "gitlab"
+      return platform === "gitlab" && !snapshotDelta
         ? `full ${change} diff after a rebase`
         : "snapshot delta since the last review, history rewritten";
     case "local":
@@ -263,7 +267,7 @@ function formatReviewing(summary: ReviewSummary): string {
   const { range, metrics, platform } = summary;
   const head = range.headSha ? range.headSha.slice(0, 8) : "working tree";
   const base = range.baseSha ? `${range.targetBranch}@${range.baseSha.slice(0, 8)}` : range.targetBranch;
-  return `${head} against ${base} (${describeMode(metrics.reviewMode, platform)})`;
+  return `${head} against ${base} (${describeMode(metrics.reviewMode, platform, metrics.snapshotDelta)})`;
 }
 
 function formatDiff(metrics: ReviewMetrics): string {
@@ -304,6 +308,10 @@ function formatPosted(delivery: Delivery, reused: boolean): string | null {
   if (delivery.kind === "not-posted") return "not posted (use --post)";
   const { result } = delivery;
   if (!result.success) return chalk.red(`failed: ${result.error ?? "review delivery was incomplete"}`);
+  if (result.staleHead) {
+    const newer = result.staleHeadCurrentSha ? result.staleHeadCurrentSha.slice(0, 8) : "newer commit";
+    return `skipped (MR moved to ${newer})`;
+  }
   if (result.platform !== "gitlab") {
     const number = result.prNumber ?? result.mrNumber;
     return reused ? "nothing new (review reused)" : `review comment${number ? ` on PR #${number}` : ""}`;

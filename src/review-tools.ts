@@ -593,7 +593,7 @@ function toGlobPathspec(glob: string): string {
   return `:(glob)${glob.includes("/") ? glob : `**/${glob}`}`;
 }
 
-function createGrepTool(tree: TrackedTree, git: GitSandbox): ToolDefinition {
+function createGrepTool(tree: TrackedTree, git: GitSandbox, inspectedFiles: Set<string>): ToolDefinition {
   return defineTool({
     name: "grep",
     label: "grep",
@@ -632,11 +632,13 @@ function createGrepTool(tree: TrackedTree, git: GitSandbox): ToolDefinition {
         result = await search("-E");
       }
       if (!result.stoppedEarly && result.exitCode === 1) {
+        if (target.kind === "file") inspectedFiles.add(target.relativePath);
         return { content: [{ type: "text", text: "No matches found" }], details: undefined };
       }
       if (!result.stoppedEarly && result.exitCode !== 0) {
         throw new Error(result.stderr || `git grep exited with code ${result.exitCode}`);
       }
+      if (target.kind === "file") inspectedFiles.add(target.relativePath);
 
       const matches = parseGrepRecords(result.stdout, effectiveLimit);
       if (matches.length === 0) {
@@ -811,7 +813,7 @@ export async function createReviewToolset(opts: {
       definitions: [
         createGitDiffTool(tree, opts.reviewDiff, inspectedFiles),
         createConfinedReadTool(tree, inspectedFiles),
-        createGrepTool(tree, git),
+        createGrepTool(tree, git, inspectedFiles),
         createConfinedFindTool(tree),
         createConfinedLsTool(tree),
       ],

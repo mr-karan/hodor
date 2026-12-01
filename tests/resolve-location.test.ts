@@ -249,6 +249,33 @@ describe("resolveReviewLocations", () => {
     expect(out.findings[0].code_location.line_range).toEqual({ start: 7, end: 7 });
   });
 
+  it("omits suggestions when existing_code cannot be matched or matches suggestion identically", () => {
+    const unmatched = makeReview({
+      existing_code: "function doesNotExist() {",
+      suggestion: "function fixed() {",
+      code_location: { absolute_file_path: filePath, line_range: { start: 1, end: 1 } },
+    });
+    const { review: unmatchedOut } = resolveReviewLocations(unmatched, { trackedTree, diffText: null });
+    expect(unmatchedOut.findings[0].suggestion).toBeUndefined();
+
+    const noop = makeReview({
+      existing_code: "  return a - b;",
+      suggestion: "  return a - b;\r\n",
+      code_location: { absolute_file_path: filePath, line_range: { start: 6, end: 6 } },
+    });
+    const { review: noopOut } = resolveReviewLocations(noop, { trackedTree, diffText: null });
+    expect(noopOut.findings[0].suggestion).toBeUndefined();
+
+    const valid = makeReview({
+      existing_code: "  return a - b;",
+      suggestion: "  return b - a;",
+      code_location: { absolute_file_path: filePath, line_range: { start: 2, end: 2 } },
+    });
+    const { review: validOut } = resolveReviewLocations(valid, { trackedTree, diffText: null });
+    expect(validOut.findings[0].code_location.line_range).toEqual({ start: 6, end: 6 });
+    expect(validOut.findings[0].suggestion).toBe("  return b - a;");
+  });
+
   it("is a no-op for an empty findings list", () => {
     const review: ReviewOutput = { findings: [], overall_correctness: "patch is correct", overall_explanation: "ok" };
     const { review: out, stats } = resolveReviewLocations(review, { trackedTree });

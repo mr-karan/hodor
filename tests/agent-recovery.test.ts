@@ -625,9 +625,9 @@ describe("reviewPr submit_review recovery", () => {
       });
 
       expect(mocks.prompts[0]).toContain("## Hodor Finding Threads");
-      expect(mocks.prompts[0]).toContain("- 57a2a375 [P2] Keep the value in range (src/example.ts:1): open\n  Finding: Body.\n  - @alice: not a bug");
+      expect(mocks.prompts[0]).toContain("- [id:57a2a375] [P2] Keep the value in range (src/example.ts:1): open\n  Finding: Body.\n  - @alice: not a bug");
       // The model may inspect an out-of-diff thread, but an unread file cannot be confirmed fixed.
-      expect(mocks.prompts[0]).toContain("- 9f00aa11 [P3] Rename the helper (src/other.ts:1): open");
+      expect(mocks.prompts[0]).toContain("- [id:9f00aa11] [P3] Rename the helper (src/other.ts:1): open (file not in current diff; use read to verify)");
       expect(result.review.resolved_findings).toEqual([inDiff]);
       expect(result.cacheMarker).not.toBeNull();
     });
@@ -820,7 +820,7 @@ describe("reviewPr submit_review recovery", () => {
         model: "anthropic/test-model",
       });
 
-      expect(mocks.prompts[0]).toContain(`- ${fingerprint.slice(0, 8)} [P2] Keep the value in range`);
+      expect(mocks.prompts[0]).toContain(`- [id:${fingerprint.slice(0, 8)}] [P2] Keep the value in range`);
       expect(result.review.findings).toHaveLength(1);
       expect(result.review).not.toHaveProperty("resolved_findings");
     });
