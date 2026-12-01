@@ -24,7 +24,30 @@ describe("review evaluation", () => {
       { path: "src/user.ts", keywords: ["null"], maximumPriority: 1 },
     ]);
 
-    expect(score).toMatchObject({ matched: 1, falsePositives: 0, recall: 1 });
+    expect(score).toMatchObject({ matched: 1, falsePositives: 0, recall: 1, precision: 1, f1: 1 });
+  });
+
+  it("supports synonym groups (anyKeywords) and lineRange matching", () => {
+    const hit = scoreReview(review, [
+      {
+        path: "src/user.ts",
+        keywords: [],
+        anyKeywords: [["null", "undefined", "nil"], ["property", "dereference"]],
+        lineRange: { start: 3, end: 5 },
+        maximumPriority: 1,
+      },
+    ]);
+    expect(hit).toMatchObject({ matched: 1, falsePositives: 0, recall: 1, precision: 1, f1: 1 });
+
+    const wrongLine = scoreReview(review, [
+      {
+        path: "src/user.ts",
+        keywords: ["null"],
+        lineRange: { start: 20, end: 25 },
+        maximumPriority: 1,
+      },
+    ]);
+    expect(wrongLine).toMatchObject({ matched: 0, falsePositives: 1, recall: 0, precision: 0, f1: 0 });
   });
 
   it("reports misses and false positives independently", () => {
@@ -35,6 +58,8 @@ describe("review evaluation", () => {
     expect(score.missed).toHaveLength(1);
     expect(score.falsePositives).toBe(1);
     expect(score.recall).toBe(0);
+    expect(score.precision).toBe(0);
+    expect(score.f1).toBe(0);
   });
 });
 
@@ -69,13 +94,12 @@ describe("eval case parsing", () => {
 
 describe("eval run summaries", () => {
   it("counts a failed review's expected findings as missed and reports per-trial spread", () => {
-    const score = (matched: number, expected: number, falsePositives: number) => ({
-      expected,
-      matched,
-      missed: [],
-      falsePositives,
-      recall: expected === 0 ? 1 : matched / expected,
-    });
+    const score = (matched: number, expected: number, falsePositives: number) => {
+      const recall = expected === 0 ? 1 : matched / expected;
+      const precision = matched + falsePositives === 0 ? 1 : matched / (matched + falsePositives);
+      const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
+      return { expected, matched, missed: [], falsePositives, recall, precision, f1, traps: 0, trapsHit: 0 };
+    };
     const summary = summarizeRuns(
       [
         { caseId: "a", trial: 1, score: score(1, 1, 0), error: null, cost: 0.5, durationSeconds: 10 },

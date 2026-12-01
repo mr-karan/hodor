@@ -3,6 +3,10 @@ import type { ReviewOutput, ReviewPriority } from "./types.js";
 export interface ExpectedFinding {
   path: string;
   keywords: string[];
+  /** Optional synonym groups: at least one keyword from each group must match. */
+  anyKeywords?: string[][];
+  /** Optional line range the finding must overlap (within TRAP_LINE_TOLERANCE). */
+  lineRange?: { start: number; end: number };
   maximumPriority: ReviewPriority;
 }
 
@@ -21,8 +25,19 @@ export interface EvaluationScore {
   missed: ExpectedFinding[];
   falsePositives: number;
   recall: number;
+  precision: number;
+  f1: number;
   traps: number;
   trapsHit: number;
+}
+
+function computePrecision(matched: number, falsePositives: number): number {
+  const total = matched + falsePositives;
+  return total === 0 ? 1 : matched / total;
+}
+
+function computeF1(precision: number, recall: number): number {
+  return precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
 }
 
 /** True when a reviewed file is the case-relative path, compared by whole path segments. */
@@ -47,7 +62,16 @@ export function scoreReview(
       const keywordsMatch = expected.keywords.every((keyword) =>
         text.includes(keyword.toLowerCase()),
       );
-      return pathMatches && keywordsMatch && finding.priority <= expected.maximumPriority;
+      const anyKeywordsMatch =
+        !expected.anyKeywords ||
+        expected.anyKeywords.every((group) =>
+          group.some((keyword) => text.includes(keyword.toLowerCase())),
+        );
+      const lineMatches =
+        !expected.lineRange ||
+        (finding.code_location.line_range.end >= expected.lineRange.start - TRAP_LINE_TOLERANCE &&
+          finding.code_location.line_range.start <= expected.lineRange.end + TRAP_LINE_TOLERANCE);
+      return pathMatches && keywordsMatch && anyKeywordsMatch && lineMatches && finding.priority <= expected.maximumPriority;
     });
 
     if (actualIndex < 0) {
@@ -69,12 +93,17 @@ export function scoreReview(
     }),
   ).length;
 
+  const recall = expectedFindings.length === 0 ? 1 : matched / expectedFindings.length;
+  const precision = computePrecision(matched, unmatchedActual.size);
+
   return {
     expected: expectedFindings.length,
     matched,
     missed,
     falsePositives: unmatchedActual.size,
-    recall: expectedFindings.length === 0 ? 1 : matched / expectedFindings.length,
+    recall,
+    precision,
+    f1: computeF1(precision, recall),
     traps: trapFindings.length,
     trapsHit,
   };
@@ -114,15 +143,50 @@ function isStringMap(value: unknown): value is Record<string, string> {
 
 function parseExpectedFinding(value: unknown, where: string): ExpectedFinding {
   if (!isRecord(value)) throw new Error(`${where}: expected finding must be an object`);
-  const { path, keywords, maximumPriority } = value;
+  const { path, keywords = [], anyKeywords, lineRange, maximumPriority } = value;
   if (typeof path !== "string" || path === "") throw new Error(`${where}: path must be a non-empty string`);
-  if (!Array.isArray(keywords) || keywords.length === 0 || !keywords.every((k) => typeof k === "string" && k !== "")) {
-    throw new Error(`${where}: keywords must be a non-empty list of strings`);
+  if (!Array.isArray(keywords) || !keywords.every((k) => typeof k === "string" && k !== "")) {
+    throw new Error(`${where}: keywords must be a list of non-empty strings`);
+  }
+  let parsedAnyKeywords: string[][] | undefined;
+  if (anyKeywords !== undefined) {
+    if (
+      !Array.isArray(anyKeywords) ||
+      anyKeywords.length === 0 ||
+      !anyKeywords.every(
+        (group) => Array.isArray(group) && group.length > 0 && group.every((k) => typeof k === "string" && k !== ""),
+      )
+    ) {
+      throw new Error(`${where}: anyKeywords must be a non-empty list of non-empty string lists`);
+    }
+    parsedAnyKeywords = anyKeywords as string[][];
+  }
+  if (keywords.length === 0 && !parsedAnyKeywords) {
+    throw new Error(`${where}: keywords or anyKeywords must be non-empty`);
+  }
+  let parsedLineRange: { start: number; end: number } | undefined;
+  if (lineRange !== undefined) {
+    if (
+      !isRecord(lineRange) ||
+      !Number.isInteger(lineRange.start) ||
+      !Number.isInteger(lineRange.end) ||
+      Number(lineRange.start) < 1 ||
+      Number(lineRange.end) < Number(lineRange.start)
+    ) {
+      throw new Error(`${where}: lineRange must have positive integer start <= end`);
+    }
+    parsedLineRange = { start: Number(lineRange.start), end: Number(lineRange.end) };
   }
   if (maximumPriority !== 0 && maximumPriority !== 1 && maximumPriority !== 2 && maximumPriority !== 3) {
     throw new Error(`${where}: maximumPriority must be 0, 1, 2, or 3`);
   }
-  return { path, keywords, maximumPriority };
+  return {
+    path,
+    keywords,
+    ...(parsedAnyKeywords ? { anyKeywords: parsedAnyKeywords } : {}),
+    ...(parsedLineRange ? { lineRange: parsedLineRange } : {}),
+    maximumPriority,
+  };
 }
 
 /** Parses one eval case file. Repo paths resolve against the case file's directory. */
@@ -178,6 +242,8 @@ export interface EvalSummary {
   matched: number;
   falsePositives: number;
   recall: number;
+  precision: number;
+  f1: number;
   traps: number;
   trapsHit: number;
   /** Recall of each trial, to show run-to-run spread. */
@@ -214,7 +280,18 @@ export function summarizeRuns(runs: readonly EvalRun[], expectedByCase: Readonly
       traps += run.score?.traps ?? 0;
       trapsHit += run.score?.trapsHit ?? 0;
     }
-    return { expected, matched, falsePositives, traps, trapsHit, recall: expected === 0 ? 1 : matched / expected };
+    const recall = expected === 0 ? 1 : matched / expected;
+    const precision = computePrecision(matched, falsePositives);
+    return {
+      expected,
+      matched,
+      falsePositives,
+      traps,
+      trapsHit,
+      recall,
+      precision,
+      f1: computeF1(precision, recall),
+    };
   };
   const all = totals(runs);
   const byTrial = trials.map((trial) => totals(runs.filter((run) => run.trial === trial)));

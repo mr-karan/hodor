@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { appendFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -147,12 +148,20 @@ async function runJob({ evalCase, trial }: { evalCase: EvalCase; trial: number }
       overallCorrectness: result.review.overall_correctness,
       metrics: result.metrics,
     };
+    const cm = result.metrics.codemodeCalls !== undefined ? `, cm=${result.metrics.codemodeCalls}` : "";
     console.log(
-      `${evalCase.id} #${trial}: ${score.matched}/${score.expected} expected, ${score.falsePositives} false positive(s), ` +
-        `${score.trapsHit}/${score.traps} rejected finding(s) raised again, ` +
+      `${evalCase.id} #${trial}: ${score.matched}/${score.expected} expected, ${score.falsePositives} extra/FP, ` +
+        `${score.trapsHit}/${score.traps} trap(s) hit, ` +
+        `${result.metrics.turns}t/${result.metrics.toolCalls}tc${cm}, ` +
         `$${result.metrics.cost.toFixed(3)}, ${result.metrics.durationSeconds.toFixed(0)}s`,
     );
-    for (const miss of score.missed) console.error(`  missed: ${miss.path} (${miss.keywords.join(", ")})`);
+    for (const miss of score.missed) {
+      const terms = [
+        ...miss.keywords,
+        ...(miss.anyKeywords?.map((g) => `(${g.join("|")})`) ?? []),
+      ];
+      console.error(`  missed: ${miss.path} (${terms.join(", ")})`);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     run = { caseId: evalCase.id, trial, score: null, error: message, cost: 0, durationSeconds: (Date.now() - started) / 1000 };
@@ -180,6 +189,7 @@ const summary = summarizeRuns(runs, expectedByCase);
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 console.log(
   `${label} aggregate: recall ${percent(summary.recall)} (per trial ${summary.recallByTrial.map(percent).join(", ")}), ` +
+    `precision ${percent(summary.precision)}, F1 ${percent(summary.f1)}, ` +
     `${summary.falsePositives} false positive(s) (per trial ${summary.falsePositivesByTrial.join(", ")}), ` +
     `${summary.trapsHit}/${summary.traps} rejected finding(s) raised again (per trial ${summary.trapsHitByTrial.join(", ")}), ` +
     `${summary.reviews - summary.failedReviews}/${summary.reviews} reviews completed, ` +
