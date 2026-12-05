@@ -2,6 +2,7 @@ import { Value } from "typebox/value";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { SUBMIT_REVIEW_SCHEMA, normalizeOptionalFields, validateReviewOutput } from "./review.js";
 import type { ReviewOutput } from "./types.js";
+import { isRecord } from "./utils/json.js";
 
 export const SUBMIT_REVIEW_RECOVERY_ATTEMPTS = 2;
 
@@ -35,8 +36,10 @@ export function parseReviewFromAssistantText(text: string): ReviewOutput | null 
 }
 
 export function summarizeLastAssistantMessage(session: AgentSession): string {
-  const messages = session.messages as unknown as Array<Record<string, unknown>>;
-  const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+  const messages: readonly unknown[] = session.messages;
+  const lastAssistant = [...messages]
+    .reverse()
+    .find((message): message is Record<string, unknown> => isRecord(message) && message.role === "assistant");
   if (!lastAssistant) return "no assistant message";
 
   const stopReason =

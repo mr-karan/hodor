@@ -312,7 +312,7 @@ flowchart LR
 | `src/repository-guidance.ts` | Accepted project guidance snapshots and directory scope |
 | `src/review.ts` | `submit_review` schema and semantic validation |
 | `src/review-recovery.ts` | Recovery when a model skips `submit_review` |
-| `src/resolve-location.ts` | Snippet-based line resolution ([details](./docs/SNIPPET_LINE_RESOLUTION.md)) |
+| `src/resolve-location.ts` | Snippet-based line resolution |
 | `src/review-state.ts` | Finding fingerprints, dedupe against open discussions, verified fixes |
 | `src/review-cache.ts` | Identical-HEAD review reuse |
 | `src/provenance.ts` | Publishing identity and trusted Hodor note partitioning |
@@ -336,7 +336,6 @@ flowchart LR
 - **[REVIEW_INSTRUCTIONS.md](./docs/REVIEW_INSTRUCTIONS.md)** - Project conventions, extra instructions, and focus
 - **[SKILLS.md](./docs/SKILLS.md)** - Specialized repository context
 - **[AUTOMATED_REVIEWS.md](./docs/AUTOMATED_REVIEWS.md)** - GitHub Actions and GitLab CI setup
-- **[SNIPPET_LINE_RESOLUTION.md](./docs/SNIPPET_LINE_RESOLUTION.md)** - How finding locations are resolved
 - **[grafana/](./docs/grafana/)** - Metrics dashboard
 
 ### Contributing
