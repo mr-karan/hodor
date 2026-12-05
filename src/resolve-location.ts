@@ -9,14 +9,16 @@ import type { ReviewOutput } from "./types.js";
  *
  * The review agent emits line numbers (`code_location.line_range`) by counting
  * lines in a raw diff — the thing LLMs are worst at. Wrong numbers silently
- * drop GitLab inline comments and misplace `suggestion:` blocks (see
- * docs/SNIPPET_LINE_RESOLUTION.md).
+ * drop GitLab inline comments and misplace `suggestion:` blocks.
  *
  * Instead, the agent also quotes the verbatim code it is commenting on
  * (`existing_code`). Here we locate that snippet in the on-disk file (the PR
  * branch is already checked out) and correct the line range to where the code
  * actually lives. When the snippet is absent or cannot be matched we keep the
  * model's range unchanged — the resolver is pure upside, never a regression.
+ *
+ * Only the new side is matched, so a finding about deleted code keeps the
+ * model's range.
  */
 
 const MAX_RESOLVE_BYTES = 2 * 1024 * 1024; // skip resolution for files > 2MB
