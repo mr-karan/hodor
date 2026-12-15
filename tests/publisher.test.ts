@@ -58,6 +58,60 @@ describe("GitLab review publication", () => {
     });
   });
 
+  it("publishes the P1 once and fails status even when a duplicate P3 comes last", async () => {
+    const { postReviewStructured } = await import("../src/publisher.js");
+    const minor: ReviewFinding = { ...finding, title: "[P3] Preserve authorization", priority: 3 };
+    const result = await postReviewStructured({
+      prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
+      review: review([finding, minor]),
+      workspacePath: "/workspace",
+      commitStatus: true,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.reviewFindings).toMatchObject([{ priority: 1 }]);
+    expect(result.inlineCreated).toBe(1);
+    const draft = mocks.exec.mock.calls.find(([, args]) => args[1].endsWith("/draft_notes"));
+    expect(draft?.[2].input).toContain(finding.title);
+    const status = mocks.exec.mock.calls.find(([, args]) => args[1].includes("/statuses/"));
+    expect(status?.[2].input).toContain('"state":"failed"');
+  });
+
+  it.each([
+    { line: 12, priority: 1, created: 0 },
+    { line: 12, priority: 3, created: 1 },
+    { line: 13, priority: 1, created: 1 },
+    { line: 13, priority: 3, created: 1 },
+  ])("handles a P1 alongside a legacy P$priority at line $line", async ({ line, priority, created }) => {
+    const { postReviewStructured } = await import("../src/publisher.js");
+    const legacy = "b5b44df4539025d0c3c28729b6d42e290d1451ce010eccc43b80416adb50de16";
+    mocks.exec.mockResolvedValueOnce({
+      stdout: JSON.stringify([{
+        id: "prior",
+        notes: [{
+          id: 11,
+          body: `<!-- hodor-review -->\n<!-- hodor:finding:${legacy} -->\n**[P${priority}] Preserve authorization**\n\nPrior.`,
+          resolvable: true,
+          resolved: false,
+          author: { id: 7, username: "hodor-bot" },
+          position: { new_path: "src/app.ts", new_line: line },
+        }],
+      }]),
+      stderr: "",
+    });
+    const result = await postReviewStructured({
+      prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42",
+      review: review([finding]),
+      workspacePath: "/workspace",
+      commitStatus: true,
+    });
+    expect(result.success).toBe(true);
+    expect(result.inlineCreated).toBe(created);
+    expect(result.reviewFindings?.map((entry) => entry.priority)).toEqual(line === 12 ? [1] : [1, priority]);
+    const status = mocks.exec.mock.calls.find(([, args]) => args[1].includes("/statuses/"));
+    expect(status?.[2].input).toContain('"state":"failed"');
+  });
+
   it("uses old discussions for deduplication but never resolves them", async () => {
     const { postReviewStructured } = await import("../src/publisher.js");
 
@@ -943,7 +997,7 @@ describe("bodies written without a review key", () => {
   const METRICS = "**Review metrics:** 3 turns";
   const CACHE = "<!-- hodor:cache:v1:payload -->";
   const EARLIER_FINGERPRINT = "402569e39da0ad398506ea3fdb3a51ba5ac2d6ce8ccdefbdb4aaca7044ab1a4a";
-  const REPORTED_FINGERPRINT = "b5b44df4539025d0c3c28729b6d42e290d1451ce010eccc43b80416adb50de16";
+  const REPORTED_FINGERPRINT = "ee4caca798d251e0bc04d155170e591157f0ef883c5a3715bdc08eb3a4d770ea";
   const DETAILS = [
     "<details>",
     "<summary>Review details</summary>",

@@ -27,10 +27,12 @@ import { HODOR_SUMMARY_MARKER, renderMarkdown, renderSummaryMarkdown } from "./r
 import { belongsToReviewKey, leadingMarkerLines, reviewCheckName, withReviewKey, type ReviewKey } from "./review-key.js";
 import {
   buildFixedReplyBody,
-  findMatchingOpenDiscussion,
+  deduplicateFindings,
   getCurrentFingerprints,
+  getDiscussionFindingFingerprint,
   getDiscussionFingerprint,
   getFindingFingerprint,
+  hasCoveringOpenDiscussion,
   isCommitSha,
   mergeReviewStateFindings,
   resolveFixedThreads,
@@ -328,7 +330,6 @@ export async function postReviewStructured(opts: {
     };
   }
 
-  const existingByFingerprint = new Map<string, Set<string>>();
   let discussions: HodorDiscussion[] = [];
   let discussionListingFailed = false;
   try {
@@ -340,14 +341,6 @@ export async function postReviewStructured(opts: {
       identity,
       reviewKey,
     );
-    for (const discussion of discussions) {
-      if (discussion.resolved) continue;
-      const fingerprint = getDiscussionFingerprint(discussion.body);
-      if (!fingerprint) continue;
-      const ids = existingByFingerprint.get(fingerprint) ?? new Set<string>();
-      ids.add(discussion.discussionId);
-      existingByFingerprint.set(fingerprint, ids);
-    }
   } catch (error) {
     discussionListingFailed = true;
     const message = error instanceof Error ? error.message : String(error);
@@ -357,7 +350,8 @@ export async function postReviewStructured(opts: {
     logger.warn(`Failed to list open Hodor discussions for review state: ${message}`);
   }
 
-  const currentFingerprints = getCurrentFingerprints(review.findings, discussions, workspacePath);
+  const findings = deduplicateFindings(review.findings, workspacePath);
+  const currentFingerprints = getCurrentFingerprints(findings, discussions, workspacePath);
   const fixedReplyResult = await replyToFixedThreads({
     parsed,
     fixedThreads: resolveFixedThreads(review.resolved_findings ?? [], discussions),
@@ -367,7 +361,7 @@ export async function postReviewStructured(opts: {
   });
   errors.push(...fixedReplyResult.errors);
   const { open: reviewFindings, fixedAwaiting } = mergeReviewStateFindings(
-    review.findings,
+    findings,
     discussions,
     workspacePath,
     {
@@ -380,7 +374,7 @@ export async function postReviewStructured(opts: {
   const carriedFindings = reviewFindings.filter((finding) => !currentFingerprints.has(finding.fingerprint));
   const earlierThreads = carriedFindings.flatMap((finding) => {
     const thread = discussions.find((discussion) =>
-      !discussion.resolved && getDiscussionFingerprint(discussion.body) === finding.fingerprint,
+      !discussion.resolved && getDiscussionFindingFingerprint(discussion) === finding.fingerprint,
     );
     return thread ? [{
       title: finding.title,
@@ -395,12 +389,10 @@ export async function postReviewStructured(opts: {
   const ownedDrafts: OwnedDraft[] = [];
   const failedFindings: ReviewFinding[] = [];
   if (reviewStyle !== "summary" && !skipInline) {
-    const newFindings = review.findings.filter(
-      (finding) =>
-        !existingByFingerprint.has(getFindingFingerprint(finding, workspacePath)) &&
-        findMatchingOpenDiscussion(finding, discussions, workspacePath) === null,
+    const newFindings = findings.filter(
+      (finding) => !hasCoveringOpenDiscussion(finding, discussions, workspacePath),
     );
-    inlineDeduplicated = review.findings.length - newFindings.length;
+    inlineDeduplicated = findings.length - newFindings.length;
     let diffFiles: GitlabFileDiff[] = [];
     if (newFindings.length > 0) {
       try {
@@ -520,10 +512,8 @@ export async function postReviewStructured(opts: {
       failedFindings.length > 0
     )
   ) {
-    const summaryFindings = review.findings;
-    let summaryBody = renderSummaryMarkdown(review, {
+    let summaryBody = renderSummaryMarkdown({ ...review, findings }, {
       openFindings: reviewFindings,
-      fallbackFindings: summaryFindings,
       fallbackHeading:
         reviewMode === "incremental" ? "Findings from this review" : "Findings",
       inlineCreated: reviewStyle === "summary" ? undefined : inlinePublished,

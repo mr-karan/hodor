@@ -4,6 +4,7 @@ import {
   buildFixCandidates,
   buildFixedReplyBody,
   findMatchingOpenDiscussion,
+  getCurrentFingerprints,
   getFindingFingerprint,
   getFixedMarker,
   isNearDuplicateFinding,
@@ -55,6 +56,105 @@ function fingerprintDiscussion(
     ...overrides,
   };
 }
+
+describe("finding identity", () => {
+  const blocking: ReviewFinding = {
+    ...currentFinding,
+    title: "[P1] Handle missing user",
+    code_location: { absolute_file_path: "/workspace/src/app.ts", line_range: { start: 1, end: 1 } },
+  };
+  function minor(line: number): ReviewFinding {
+    return {
+      ...blocking,
+      title: "[P3] Handle missing user",
+      priority: 3,
+      body: "Minor concern.",
+      code_location: { absolute_file_path: "/workspace/src/app.ts", line_range: { start: line, end: line } },
+    };
+  }
+  // SHA-256 of "src/app.ts\nhandle missing user" from pre-anchor notes.
+  const legacy = "ff27cd2de745e0c032d6cb475c711f4e5f2cec57e95df10ae39eaf46700c7f7b";
+
+  it.each([2, 101])("keeps line 1 distinct from line %i in the current and previous review", (line) => {
+    const other = minor(line);
+    const thread = discussion(blocking, { line: 1 });
+    expect(findMatchingOpenDiscussion(other, [thread], "/workspace")).toBeNull();
+    const current = mergeReviewStateFindings([blocking, other], [], "/workspace");
+    expect(current.open.map((finding) => finding.priority)).toEqual([1, 3]);
+    expect(mergeReviewStateFindings([other], [thread], "/workspace").open).toHaveLength(2);
+  });
+
+  it("keeps the most severe report at one anchor in either order across checkouts", () => {
+    const other = {
+      ...minor(1),
+      title: "[P3] HANDLE MISSING USER ",
+      code_location: { absolute_file_path: "/checkout/src/app.ts", line_range: { start: 1, end: 3 } },
+    };
+    for (const findings of [[blocking, other], [other, blocking]]) {
+      const state = mergeReviewStateFindings(findings, [], "/checkout");
+      expect(state.open).toMatchObject([{ title: blocking.title, priority: 1, body: blocking.body }]);
+    }
+  });
+
+  it("keeps the highest severity across duplicate open threads and current reports", () => {
+    const threads = [discussion(minor(1), { line: 1, discussionId: "older" }), discussion(blocking, { line: 1 })];
+    for (const reports of [[], [minor(1)]]) {
+      expect(mergeReviewStateFindings(reports, threads, "/workspace").open).toMatchObject([{ priority: 1 }]);
+    }
+  });
+
+  it("keeps a P1 open after a fixed reply on an older P3 at the same site", () => {
+    const fixed = fingerprintDiscussion(legacy, minor(1).title, { line: 1, fixedAtSha: "a".repeat(40) });
+    const open = discussion(blocking, { line: 1 });
+    expect(mergeReviewStateFindings([], [fixed, open], "/workspace").open).toMatchObject([{ priority: 1 }]);
+  });
+
+  it("guards both marker formats against a false fix when a site is reported again", () => {
+    const prior = fingerprintDiscussion(legacy, minor(1).title, { line: 1 });
+    const recent = discussion(blocking, { line: 1 });
+    const current = getCurrentFingerprints([blocking], [recent, prior], "/workspace");
+    expect(current).toContain(legacy);
+    expect(current).toContain(getFindingFingerprint(blocking, "/workspace"));
+  });
+
+  it("gives carried legacy findings distinct fingerprints without changing their fix ids", () => {
+    const first = fingerprintDiscussion(legacy, blocking.title, { line: 1 });
+    const second = fingerprintDiscussion(legacy, minor(2).title, { line: 2, discussionId: "second" });
+    const { open } = mergeReviewStateFindings([], [first, second], "/workspace");
+    expect(open.map((finding) => finding.fingerprint)).toEqual([
+      getFindingFingerprint(blocking, "/workspace"),
+      getFindingFingerprint(minor(2), "/workspace"),
+    ]);
+    expect(buildFixCandidates([first])[0].fingerprint).toBe(legacy);
+    expect(buildFixCandidates([first, second])).toEqual([]);
+  });
+
+  it("matches legacy markers only at the same location, including fix checks and recurrence", () => {
+    const thread = fingerprintDiscussion(legacy, blocking.title, { line: 1 });
+    expect(findMatchingOpenDiscussion(minor(1), [thread], "/workspace")).toBe(thread);
+    expect(getCurrentFingerprints([minor(1)], [thread], "/workspace")).toContain(legacy);
+    for (const other of [{ ...thread, line: 2 }, { ...thread, line: undefined }, { ...thread, filePath: "other.ts" }]) {
+      expect(findMatchingOpenDiscussion(blocking, [other], "/workspace")).toBeNull();
+      expect(getCurrentFingerprints([blocking], [other], "/workspace")).not.toContain(legacy);
+    }
+    const fixed = { ...thread, fixedAtSha: "a".repeat(40) };
+    expect(mergeReviewStateFindings([blocking], [fixed], "/workspace")).toMatchObject({
+      open: [{ priority: 1 }], fixedAwaiting: 0,
+    });
+    expect(mergeReviewStateFindings([minor(2)], [fixed], "/workspace")).toMatchObject({
+      open: [{ priority: 3 }], fixedAwaiting: 1,
+    });
+  });
+
+  it.each([true, false])("honors the legacy resolution's anchor on replay with a formatted title: %s", (formatted) => {
+    const resolved = fingerprintDiscussion(legacy, blocking.title, { line: 1, resolved: true });
+    if (!formatted) resolved.body = resolved.body.replace(`**${blocking.title}**`, "Edited title");
+    const state = mergeReviewStateFindings([blocking, minor(2)], [resolved], "/workspace", {
+      suppressResolvedCurrent: true,
+    });
+    expect(state.open).toMatchObject([{ priority: 3, lineRange: { start: 2 } }]);
+  });
+});
 
 describe("mergeReviewStateFindings", () => {
   it("normalizes current finding paths and assigns canonical fingerprints", () => {

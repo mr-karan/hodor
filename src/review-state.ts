@@ -19,10 +19,12 @@ const TITLE_STOPWORDS = new Set([
   "only", "its", "all", "new", "old", "also", "instead", "without", "before", "after",
 ]);
 
+function normalizeFindingTitle(title: string): string {
+  return title.replace(/^\[P[0-3]\]\s*/, "").trim().toLowerCase();
+}
+
 function tokenizeFindingTitle(title: string): Set<string> {
-  const tokens = title
-    .replace(/^\[P[0-3]\]\s*/, "")
-    .toLowerCase()
+  const tokens = normalizeFindingTitle(title)
     .split(/[^a-z0-9_]+/)
     .filter((token) => token.length >= 3 && !TITLE_STOPWORDS.has(token));
   return new Set(tokens);
@@ -43,6 +45,10 @@ export function isNearDuplicateFinding(
     return false;
   }
   if (!candidate.lineRange || existing.line == null) return false;
+  // Only reworded titles get line tolerance. Repeated checks can sit on adjacent lines.
+  if (normalizeFindingTitle(candidate.title) === normalizeFindingTitle(existing.title)) {
+    return existing.line === candidate.lineRange.start;
+  }
   if (
     existing.line < candidate.lineRange.start - NEAR_DUPLICATE_LINE_TOLERANCE ||
     existing.line > candidate.lineRange.end + NEAR_DUPLICATE_LINE_TOLERANCE
@@ -59,6 +65,17 @@ export function isNearDuplicateFinding(
   return shared >= 2 && shared / union >= 0.5;
 }
 
+function exactDiscussionMatcher(filePath: string, finding: ReviewFinding) {
+  const line = finding.code_location.line_range.start;
+  const fingerprint = fingerprintFor(filePath, finding.title, line);
+  const legacy = fingerprintFor(filePath, finding.title);
+  return (discussion: HodorDiscussion): boolean => {
+    const marker = getDiscussionFingerprint(discussion.body);
+    return marker === fingerprint ||
+      (marker === legacy && discussion.filePath === filePath && discussion.line === line);
+  };
+}
+
 /**
  * Find an unresolved Hodor discussion that already covers `finding`, either by
  * exact fingerprint or by near-duplicate file/line + title overlap.
@@ -72,17 +89,25 @@ export function findMatchingOpenDiscussion(
   discussions: readonly HodorDiscussion[],
   workspacePath?: string | null,
 ): HodorDiscussion | null {
-  const fingerprint = getFindingFingerprint(finding, workspacePath);
-  for (const discussion of discussions) {
-    if (discussion.resolved) continue;
-    if (getDiscussionFingerprint(discussion.body) === fingerprint) return discussion;
-  }
   const filePath = relativizeWorkspacePath(
     finding.code_location.absolute_file_path,
     workspacePath ?? undefined,
   );
+  const matches = exactDiscussionMatcher(filePath, finding);
+  let exact: HodorDiscussion | null = null;
+  let bestPriority = Infinity;
+  for (const discussion of discussions) {
+    if (discussion.resolved || !matches(discussion)) continue;
+    const priority = Number(discussion.body.match(FINDING_TITLE_RE)?.[2] ?? Infinity);
+    if (!exact || priority < bestPriority) {
+      exact = discussion;
+      bestPriority = priority;
+    }
+  }
+  if (exact) return exact;
   for (const discussion of discussions) {
     if (discussion.resolved || discussion.fixedAtSha) continue;
+    if (discussion.filePath !== filePath) continue;
     const parsed = parseDiscussionFinding(discussion);
     if (!parsed || finding.priority < parsed.priority) continue;
     if (
@@ -95,6 +120,18 @@ export function findMatchingOpenDiscussion(
     }
   }
   return null;
+}
+
+/** A severity escalation needs a new inline note even when its identity matches. */
+export function hasCoveringOpenDiscussion(
+  finding: ReviewFinding,
+  discussions: readonly HodorDiscussion[],
+  workspacePath?: string | null,
+): boolean {
+  const matched = findMatchingOpenDiscussion(finding, discussions, workspacePath);
+  if (!matched) return false;
+  const existing = parseDiscussionFinding(matched);
+  return !existing || existing.priority <= finding.priority;
 }
 
 /**
@@ -110,10 +147,23 @@ export function getCurrentFingerprints(
   for (const finding of findings) {
     fingerprints.add(getFindingFingerprint(finding, workspacePath));
     const matched = findMatchingOpenDiscussion(finding, discussions, workspacePath);
-    const matchedFp = matched ? getDiscussionFingerprint(matched.body) : null;
+    const matchedFp = matched ? getDiscussionFindingFingerprint(matched) : null;
     if (matchedFp) fingerprints.add(matchedFp);
   }
+  for (const discussion of discussions) {
+    if (discussion.resolved) continue;
+    const key = getDiscussionFindingFingerprint(discussion);
+    if (!key || !fingerprints.has(key)) continue;
+    const marker = getDiscussionFingerprint(discussion.body);
+    if (marker) fingerprints.add(marker);
+  }
   return fingerprints;
+}
+
+function fingerprintFor(path: string, title: string, line?: number): string {
+  const hash = createHash("sha256").update(`${path}\n${normalizeFindingTitle(title)}`);
+  if (line !== undefined) hash.update(`\n${line}`);
+  return hash.digest("hex");
 }
 
 export function getFindingFingerprint(
@@ -124,8 +174,38 @@ export function getFindingFingerprint(
     finding.code_location.absolute_file_path,
     workspacePath ?? undefined,
   );
-  const title = finding.title.replace(/^\[P[0-3]\]\s*/, "").trim().toLowerCase();
-  return createHash("sha256").update(`${path}\n${title}`).digest("hex");
+  return fingerprintFor(path, finding.title, finding.code_location.line_range.start);
+}
+
+// Use the GitLab anchor to disambiguate old path/title markers. Fix ids and
+// replies must still refer to the original marker stored on the thread.
+export function getDiscussionFindingFingerprint(discussion: HodorDiscussion): string | null {
+  const marker = getDiscussionFingerprint(discussion.body);
+  const { filePath, line } = discussion;
+  if (!marker || !filePath || line == null) return marker;
+  const title = discussion.body.match(FINDING_TITLE_RE)?.[1];
+  if (!title || marker !== fingerprintFor(filePath, title)) return marker;
+  return fingerprintFor(filePath, title, line);
+}
+
+function keepMostSevere<T extends { priority: ReviewPriority }>(
+  findings: Map<string, T>,
+  key: string,
+  finding: T,
+): void {
+  const previous = findings.get(key);
+  if (!previous || finding.priority < previous.priority) findings.set(key, finding);
+}
+
+export function deduplicateFindings(
+  findings: readonly ReviewFinding[],
+  workspacePath?: string | null,
+): ReviewFinding[] {
+  const unique = new Map<string, ReviewFinding>();
+  for (const finding of findings) {
+    keepMostSevere(unique, getFindingFingerprint(finding, workspacePath), finding);
+  }
+  return [...unique.values()];
 }
 
 export function getDiscussionFingerprint(body: string): string | null {
@@ -357,8 +437,10 @@ export function resolveFixedThreads(
   return resolved;
 }
 
-function parseDiscussionFinding(discussion: HodorDiscussion): ReviewStateFinding | null {
-  const fingerprint = getDiscussionFingerprint(discussion.body);
+function parseDiscussionFinding(
+  discussion: HodorDiscussion,
+  fingerprint = getDiscussionFindingFingerprint(discussion),
+): ReviewStateFinding | null {
   const titleMatch = discussion.body.match(FINDING_TITLE_RE);
   if (!fingerprint || !titleMatch) return null;
 
@@ -406,74 +488,55 @@ export function mergeReviewStateFindings(
 ): ReviewState {
   const { suppressResolvedCurrent = false, resolvedFindingIds = [] } = options;
   const merged = new Map<string, ReviewStateFinding>();
-  const openFingerprints = new Set<string>();
-  const resolvedFingerprints = new Set<string>();
-  const repliedFixedFingerprints = new Set<string>();
-  for (const discussion of discussions) {
-    const fingerprint = getDiscussionFingerprint(discussion.body);
-    if (!fingerprint) continue;
-    if (discussion.resolved) {
-      resolvedFingerprints.add(fingerprint);
-    } else {
-      openFingerprints.add(fingerprint);
-      if (discussion.fixedAtSha) repliedFixedFingerprints.add(fingerprint);
-    }
-  }
-
-  const matchedOpenFingerprints = new Set<string>();
+  const matchedOpenThreads = new Set<HodorDiscussion>();
   const currentFingerprints = new Set<string>();
   for (const finding of currentFindings) {
-    const fingerprint = getFindingFingerprint(finding, workspacePath);
-    if (
-      suppressResolvedCurrent &&
-      resolvedFingerprints.has(fingerprint) &&
-      !openFingerprints.has(fingerprint)
-    ) {
-      continue;
+    const filePath = relativizeWorkspacePath(finding.code_location.absolute_file_path, workspacePath ?? undefined);
+    if (suppressResolvedCurrent) {
+      const matches = exactDiscussionMatcher(filePath, finding);
+      if (
+        discussions.some((thread) => thread.resolved && matches(thread)) &&
+        !discussions.some((thread) => !thread.resolved && matches(thread))
+      ) continue;
     }
+    const fingerprint = getFindingFingerprint(finding, workspacePath);
     currentFingerprints.add(fingerprint);
     const matchedOpen = findMatchingOpenDiscussion(finding, discussions, workspacePath);
-    const matchedFp = matchedOpen ? getDiscussionFingerprint(matchedOpen.body) : null;
+    const matchedFp = matchedOpen ? getDiscussionFindingFingerprint(matchedOpen) : null;
     if (matchedOpen && matchedFp) {
-      matchedOpenFingerprints.add(matchedFp);
+      matchedOpenThreads.add(matchedOpen);
       currentFingerprints.add(matchedFp);
       // A reworded re-report must not lower the severity the open thread shows.
-      const existing = parseDiscussionFinding(matchedOpen);
+      const existing = parseDiscussionFinding(matchedOpen, matchedFp);
       if (existing && existing.priority < finding.priority) {
-        merged.set(existing.fingerprint, existing);
+        keepMostSevere(merged, matchedFp, existing);
         continue;
       }
     }
-    merged.set(fingerprint, {
+    keepMostSevere(merged, fingerprint, {
       fingerprint,
       title: finding.title,
       body: finding.body,
       priority: finding.priority,
-      filePath: relativizeWorkspacePath(
-        finding.code_location.absolute_file_path,
-        workspacePath ?? undefined,
-      ),
+      filePath,
       lineRange: finding.code_location.line_range,
     });
   }
 
-  const fixedFingerprints = new Set(
-    [...repliedFixedFingerprints, ...resolveFixedThreads(resolvedFindingIds, discussions).keys()]
-      .filter((fingerprint) => !currentFingerprints.has(fingerprint)),
-  );
+  const verifiedFixed = new Set(resolveFixedThreads(resolvedFindingIds, discussions).values());
+  let fixedAwaiting = 0;
 
   for (const discussion of discussions) {
-    if (discussion.resolved) continue;
-    const finding = parseDiscussionFinding(discussion);
-    if (
-      finding &&
-      !merged.has(finding.fingerprint) &&
-      !matchedOpenFingerprints.has(finding.fingerprint) &&
-      !fixedFingerprints.has(finding.fingerprint)
-    ) {
-      merged.set(finding.fingerprint, finding);
+    if (discussion.resolved || matchedOpenThreads.has(discussion)) continue;
+    const key = getDiscussionFindingFingerprint(discussion);
+    if (!key) continue;
+    if ((discussion.fixedAtSha || verifiedFixed.has(discussion)) && !currentFingerprints.has(key)) {
+      fixedAwaiting++;
+      continue;
     }
+    const finding = parseDiscussionFinding(discussion, key);
+    if (finding) keepMostSevere(merged, key, finding);
   }
 
-  return { open: [...merged.values()], fixedAwaiting: fixedFingerprints.size };
+  return { open: [...merged.values()], fixedAwaiting };
 }
