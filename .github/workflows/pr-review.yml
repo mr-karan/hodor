@@ -37,7 +37,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    container: ghcr.io/mr-karan/hodor:0.15.0
+    container: ghcr.io/mr-karan/hodor:0.16.0
     steps:
       - name: Run Hodor review
         env:
