@@ -1,7 +1,7 @@
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import type { Api, Model, ThinkingLevel } from "@earendil-works/pi-ai";
-import type { DiffStats, ReviewDiffMode } from "./review-diff.js";
+import { parseDiffHeader, type DiffStats, type ReviewDiffMode } from "./review-diff.js";
 import { loadModelsJsonConfig, MODELS_JSON_ENV } from "./models-json.js";
 
 export interface ParsedModel {
@@ -254,16 +254,14 @@ export function getDefaultReasoningEffortForModel(model: {
   return isAdaptiveOpus ? "xhigh" : undefined;
 }
 
-// Git C-quotes paths with non-ASCII or special bytes: `diff --git "a/caf\303\251" "b/caf\303\251"`.
-const DIFF_HEADER_RE = /^diff --git (?:"a\/((?:[^"\\]|\\.)+)"|a\/(.+?)) (?:"b\/((?:[^"\\]|\\.)+)"|b\/(.+?))$/gm;
 const HIGH_RISK_PATH_RE = /(?:^|\/)(?:migrations?|schema|auth|security|permissions?|crypto|iam)(?:\/|\.|$)|\.tf$|(?:^|\/)\.github\/workflows\/|(?:^|\/)\.gitlab-ci\.ya?ml$/i;
 const HIGH_RISK_CHANGE_RE = /^\+.*\b(?:authorization|authentication|permission|transaction|mutex|semaphore|encrypt|decrypt|credential|secret)\b/im;
 
 /** Diffs touching security-sensitive paths or semantics keep full investigation budget. */
 export function isHighRiskDiff(diff: string): boolean {
-  for (const match of diff.matchAll(DIFF_HEADER_RE)) {
-    const paths = match.slice(1).filter((path): path is string => path !== undefined);
-    if (paths.some((path) => HIGH_RISK_PATH_RE.test(path))) return true;
+  for (const [line] of diff.matchAll(/^diff --git .*$/gm)) {
+    const paths = parseDiffHeader(line);
+    if (paths && (HIGH_RISK_PATH_RE.test(paths.oldPath) || HIGH_RISK_PATH_RE.test(paths.newPath))) return true;
   }
   return HIGH_RISK_CHANGE_RE.test(diff);
 }

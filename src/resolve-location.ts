@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { decodeGitPath } from "./review-diff.js";
 import { logger } from "./utils/logger.js";
 import type { TrackedTree } from "./review-tools.js";
 import type { ReviewOutput } from "./types.js";
@@ -180,7 +181,7 @@ export function parseChangedLines(diffText: string): Map<string, Set<number>> {
   for (const line of diffText.split("\n")) {
     if (line.startsWith("+++ ")) {
       // "+++ b/path/to/file" (or "+++ /dev/null")
-      let path = line.slice(4).trim();
+      let path = decodeGitPath(line.slice(4).replace(/\t$/, ""));
       if (path.startsWith("b/")) path = path.slice(2);
       if (path === "/dev/null") {
         current = null;

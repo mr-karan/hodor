@@ -559,8 +559,9 @@ export async function reviewPr(opts: {
         guidanceSnapshotSha,
         humanNotes: notes.others,
       });
-      const cachedReview = findCachedReview(notes.hodor, reviewCacheKey);
-      if (cachedReview) {
+      const cached = findCachedReview(notes.hodor, reviewCacheKey);
+      if (cached) {
+        const { coverage, ...cachedReview } = cached;
         logger.info(`Reusing cached Hodor review for HEAD ${headSha.slice(0, 8)}`);
         const metrics: ReviewMetrics = {
           inputTokens: 0,
@@ -573,6 +574,7 @@ export async function reviewPr(opts: {
           toolCalls: 0,
           durationSeconds: 0,
           reviewMode: "reused",
+          coverage,
           reasoningEffort: reasoningEffort ?? "auto",
           diffFiles: 0,
           diffAdditions: 0,
@@ -599,7 +601,7 @@ export async function reviewPr(opts: {
           headSha,
           metrics,
           workspacePath,
-          cacheMarker: buildReviewCacheMarker(reviewCacheKey, cachedReview),
+          cacheMarker: buildReviewCacheMarker(reviewCacheKey, cachedReview, null, coverage),
           reusedReview: true,
           range: { headSha, targetBranch, baseSha: reviewBaseSha },
           context: null,
@@ -1150,6 +1152,7 @@ export async function reviewPr(opts: {
       diffDeletions: diffStats?.deletions ?? 0,
       diffBytes: diffStats?.bytes ?? 0,
       diffEmbedded: embeddedDiff != null,
+      coverage: reviewToolset.coverage({ embedded: embeddedDiff != null, skippedFiles }),
       ...(snapshotDiffFrom ? { snapshotDelta: true } : {}),
       reused: false,
       fastPath: singleTurn,
@@ -1169,6 +1172,7 @@ export async function reviewPr(opts: {
       diffAdditions: metrics.diffAdditions,
       diffDeletions: metrics.diffDeletions,
       diffBytes: metrics.diffBytes,
+      coverage: metrics.coverage,
       turns: metrics.turns,
       toolCalls: metrics.toolCalls,
       inputTokens: metrics.inputTokens,
@@ -1185,7 +1189,7 @@ export async function reviewPr(opts: {
     }
 
     const cacheMarker = reviewCacheKey
-      ? buildReviewCacheMarker(reviewCacheKey, review, workspacePath)
+      ? buildReviewCacheMarker(reviewCacheKey, review, workspacePath, metrics.coverage)
       : null;
 
     const isRebasedFullGitlab = platform === "gitlab" && reviewMode === "snapshot" && !snapshotDiffFrom;

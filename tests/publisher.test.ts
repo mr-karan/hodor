@@ -815,6 +815,7 @@ describe("GitLab verified fixes", () => {
       headSha: HEAD,
       commitStatus: true,
       reviewMode: "incremental",
+      metricsFooter: "**Review coverage** · incremental · 1 changed file",
       ...options,
     });
   }
@@ -933,6 +934,7 @@ describe("GitLab verified fixes", () => {
     expect(statusInput()).toContain('"state":"failed"');
     expect(summaryBody()).toContain("| Critical (P0/P1) | 1 |");
     expect(summaryBody()).toContain("Incomplete delivery");
+    expect(summaryBody()).toContain("Earlier findings · 0 confirmed fixed · 1 still open");
 
     mockThread([root]);
     mocks.exec.mockClear();
@@ -945,6 +947,7 @@ describe("GitLab verified fixes", () => {
     expect(summaryBody()).toContain("| Critical (P0/P1) | 0 |");
     expect(summaryBody()).toContain("Fixed, waiting to be resolved");
     expect(summaryBody()).toContain("hodor:cache:v1:retry-payload");
+    expect(summaryBody()).toContain("Earlier findings · 1 confirmed fixed · 0 still open");
     expect(statusInput()).toContain('"state":"success"');
   });
 
@@ -998,13 +1001,14 @@ describe("bodies written without a review key", () => {
   const CACHE = "<!-- hodor:cache:v1:payload -->";
   const EARLIER_FINGERPRINT = "402569e39da0ad398506ea3fdb3a51ba5ac2d6ce8ccdefbdb4aaca7044ab1a4a";
   const REPORTED_FINGERPRINT = "ee4caca798d251e0bc04d155170e591157f0ef883c5a3715bdc08eb3a4d770ea";
-  const DETAILS = [
+  const details = (...extra: string[]) => [
     "<details>",
     "<summary>Review details</summary>",
     "",
     `- Model: \`${MODEL}\``,
     "",
     METRICS,
+    ...extra,
     "",
     "</details>",
     "",
@@ -1162,7 +1166,7 @@ describe("bodies written without a review key", () => {
         "| --- | --- | ---: |",
         "| **[P1] Preserve authorization**<br>The new path skips the ownership check. | `src/app.ts:12-13` | P1 |",
         "",
-        ...DETAILS,
+        ...details("- Earlier findings · 1 confirmed fixed · 0 still open"),
       ].join("\n"),
       "projects/acme%2Fapp/merge_requests/42/notes/7": [
         "<!-- hodor-review -->",
@@ -1207,10 +1211,10 @@ describe("bodies written without a review key", () => {
 
     const ghArgs = mocks.exec.mock.calls.map((call) => call[1] as string[]).find((args) => args[0] === "pr");
     expect(ghArgs?.[ghArgs.indexOf("--body") + 1]).toBe(
-      [`<!-- hodor:sha:${HEAD} -->`, CACHE, "<!-- hodor-review -->", ...issues, ...DETAILS].join("\n"),
+      [`<!-- hodor:sha:${HEAD} -->`, CACHE, "<!-- hodor-review -->", ...issues, ...details()].join("\n"),
     );
     expect(writtenBodies()["projects/acme%2Fapp/merge_requests/42/notes"]).toBe(
-      [`<!-- hodor:sha:${HEAD} -->`, CACHE, "<!-- hodor-review -->", "<!-- hodor:summary:v1 -->", ...issues, ...DETAILS].join("\n"),
+      [`<!-- hodor:sha:${HEAD} -->`, CACHE, "<!-- hodor-review -->", "<!-- hodor:summary:v1 -->", ...issues, ...details()].join("\n"),
     );
   });
 });

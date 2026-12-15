@@ -300,7 +300,7 @@ program
           focus,
           cleanup: !workspace,
           workspaceDir: workspace,
-          includeMetricsFooter: post && !localMode,
+          includeMetricsFooter: true,
           onEvent: (event) => trace.handle(event),
           bedrockTags,
           localMode,
@@ -475,7 +475,7 @@ program
       if (policyFailure) writeLog(`${chalk.bold.red(policyFailure)}\n`);
       // The review markdown goes to stdout whenever it was not delivered.
       if (delivery.kind !== "posted" || !delivery.result.success) {
-        console.log(`\n${reviewText}`);
+        console.log(`\n${reviewText}\n${metricsFooter ?? ""}`);
       }
       if (requestedExitCode !== 0) process.exitCode = requestedExitCode;
     } catch (err) {

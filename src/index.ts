@@ -26,6 +26,7 @@ export type {
   Platform,
   ParsedPrUrl,
   ReviewMetrics,
+  ReviewCoverage,
   ReviewOutput,
   ReviewFinding,
   ReviewPriority,

@@ -455,7 +455,7 @@ describe("grep", () => {
     expect(output).toContain("[5 matches limit reached. Use limit=10 for more, or refine pattern]");
   });
 
-  it("records inspectedFiles for single-file grep but not directory-wide grep", async () => {
+  it("only counts single-file grep with actual matches as inspection", async () => {
     const fresh = await createReviewToolset({ workspacePath: repo, reviewDiff });
     try {
       const grepTool = fresh.definitions.find((d) => d.name === "grep");
@@ -467,7 +467,7 @@ describe("grep", () => {
       expect(fresh.inspectedFiles.has("src/util.ts")).toBe(true);
 
       await grepTool.execute("3", { pattern: "no-such-string", path: "src/app.ts" }, undefined, undefined, {} as never);
-      expect(fresh.inspectedFiles.has("src/app.ts")).toBe(true);
+      expect(fresh.inspectedFiles.has("src/app.ts")).toBe(false);
     } finally {
       fresh.dispose();
     }
@@ -486,6 +486,51 @@ describe("grep", () => {
 });
 
 describe("git_diff", () => {
+  it("tracks delivered pages once across both names of a rename and distinguishes gaps", async () => {
+    const renamed = reviewDiff.replace("a/big.txt b/big.txt", "a/before.txt b/big.txt");
+    const fresh = await createReviewToolset({ workspacePath: repo, reviewDiff: renamed });
+    try {
+      const diff = fresh.definitions.find((tool) => tool.name === "git_diff");
+      const read = fresh.definitions.find((tool) => tool.name === "read");
+      if (!diff || !read) throw new Error("missing tools");
+      const options = { embedded: false, skippedFiles: ["deleted.ts"] };
+      await diff.execute("list", {});
+      await read.execute("context", { path: "src/util.ts" });
+      await read.execute("context-again", { path: "src/util.ts" });
+      await read.execute("file-only", { path: "src/app.ts" });
+      expect(fresh.coverage(options)).toEqual({ full: 0, partial: 0, unseen: 3, excluded: 1, contextFiles: 1 });
+      await diff.execute("tail", { path: "before.txt", offset: 2002 });
+      await diff.execute("first", { path: "big.txt" });
+      await diff.execute("repeated", { path: "big.txt" });
+      expect(fresh.coverage(options)).toEqual({ full: 0, partial: 1, unseen: 2, excluded: 1, contextFiles: 1 });
+      await diff.execute("overlap", { path: "big.txt", offset: 1999 });
+      expect(fresh.coverage(options)).toEqual({ full: 1, partial: 0, unseen: 2, excluded: 1, contextFiles: 1 });
+      await diff.execute("excluded", { path: "deleted.ts" });
+      expect(fresh.coverage({ ...options, embedded: true })).toEqual({
+        full: 4, partial: 0, unseen: 0, excluded: 0, contextFiles: 1,
+      });
+    } finally {
+      fresh.dispose();
+    }
+  });
+
+  it("lists and serves a large Git-quoted file under its actual name", async () => {
+    const cwd = mkdtempSync(join(base, "quoted-"));
+    git(cwd, ["init", "-q"]);
+    write(join(cwd, "café.ts"), "export const n = 1;\n".repeat(12000));
+    git(cwd, ["add", "."]);
+    const raw = git(cwd, ["-c", "core.quotePath=true", "diff", "--cached"]);
+    const fresh = await createReviewToolset({ workspacePath: cwd, reviewDiff: raw });
+    try {
+      const diff = fresh.definitions.find((tool) => tool.name === "git_diff");
+      if (!diff) throw new Error("git_diff missing");
+      expect((await diff.execute("list", {})).content[0].text).toContain("café.ts");
+      expect((await diff.execute("file", { path: "café.ts" })).content[0].text).toContain("L1|+export const n = 1;");
+    } finally {
+      fresh.dispose();
+    }
+  });
+
   it("lists every changed file, including deleted ones", async () => {
     const output = await call("git_diff", {});
     expect(output).toContain("Changed files (4):");

@@ -81,6 +81,16 @@ export interface GithubPublisherIdentity {
   login: string;
 }
 
+/** Mutually exclusive counts of file diffs supplied to the prompt or tools. */
+export interface ReviewCoverage {
+  full: number;
+  partial: number;
+  unseen: number;
+  excluded: number;
+  /** Other tracked files inspected through read or a targeted grep. */
+  contextFiles: number;
+}
+
 export interface ReviewMetrics {
   inputTokens: number;
   outputTokens: number;
@@ -95,6 +105,7 @@ export interface ReviewMetrics {
   /** Codemode script executions (included in toolCalls). */
   codemodeCalls?: number;
   durationSeconds: number;
+  coverage?: ReviewCoverage;
   reviewMode?: "full" | "incremental" | "snapshot" | "local" | "reused";
   reasoningEffort?: string;
   diffFiles?: number;

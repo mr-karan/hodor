@@ -16,7 +16,8 @@ import {
   truncateLine,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { annotateDiffWithLineNumbers } from "./review-diff.js";
+import { annotateDiffWithLineNumbers, parseDiffHeader } from "./review-diff.js";
+import type { ReviewCoverage } from "./types.js";
 import { findExecutable } from "./utils/exec.js";
 
 /**
@@ -446,8 +447,8 @@ export function splitReviewDiff(diff: string): { files: ChangedFileDiff[]; byPat
   const files: ChangedFileDiff[] = [];
   const byPath = new Map<string, ChangedFileDiff>();
   for (const section of diff.split(/(?=^diff --git )/m)) {
-    const header = section.match(/^diff --git a\/(.*?) b\/(.*?)$/m);
-    if (!header || header.index !== 0) continue;
+    const header = parseDiffHeader(section);
+    if (!header) continue;
     let additions = 0;
     let deletions = 0;
     for (const line of section.split("\n")) {
@@ -455,8 +456,7 @@ export function splitReviewDiff(diff: string): { files: ChangedFileDiff[]; byPat
       else if (line.startsWith("-") && !line.startsWith("---")) deletions++;
     }
     const file: ChangedFileDiff = {
-      oldPath: header[1],
-      newPath: header[2],
+      ...header,
       text: section.replace(/\n$/, ""),
       additions,
       deletions,
@@ -501,9 +501,44 @@ const gitDiffSchema = Type.Object({
   })),
 });
 
-function createGitDiffTool(tree: TrackedTree, reviewDiff: string, inspectedFiles: Set<string>): ToolDefinition {
+interface DiffPage {
+  start: number;
+  end: number;
+  total: number;
+}
+
+function suppliedEntireDiff(pages: DiffPage[]): boolean {
+  let next = 0;
+  for (const page of pages.sort((a, b) => a.start - b.start)) {
+    if (page.start > next) return false;
+    next = Math.max(next, page.end);
+    if (next === page.total) return true;
+  }
+  return false;
+}
+
+function createGitDiffTool(tree: TrackedTree, reviewDiff: string, inspectedFiles: Set<string>) {
   const { files, byPath } = splitReviewDiff(reviewDiff);
-  return defineTool({
+  const pages = new Map<ChangedFileDiff, DiffPage[]>();
+  const coverage: ReviewToolset["coverage"] = ({ embedded, skippedFiles }) => {
+    const skipped = new Set(skippedFiles);
+    const counts: ReviewCoverage = { full: 0, partial: 0, unseen: 0, excluded: 0, contextFiles: 0 };
+    for (const file of files) {
+      const omitted = skipped.has(file.oldPath);
+      const delivered = pages.get(file);
+      if (embedded && !omitted) counts.full++;
+      else if (delivered) {
+        if (suppliedEntireDiff(delivered)) counts.full++;
+        else counts.partial++;
+      } else if (omitted) counts.excluded++;
+      else counts.unseen++;
+    }
+    for (const path of inspectedFiles) {
+      if (!byPath.has(path)) counts.contextFiles++;
+    }
+    return counts;
+  };
+  const definition = defineTool({
     name: "git_diff",
     label: "git_diff",
     description:
@@ -515,13 +550,13 @@ function createGitDiffTool(tree: TrackedTree, reviewDiff: string, inspectedFiles
     promptSnippet: "Show the changed files or one changed file's diff",
     parameters: gitDiffSchema,
     async execute(_toolCallId, { path, offset }) {
-      if (path === undefined || path.trim() === "") {
+      if (path === undefined || (path.trim() === "" && !byPath.has(path))) {
         const truncation = truncateHead(formatChangedFileList(files));
         const notice = truncation.truncated ? "\n\n[File list truncated.]" : "";
         return { content: [{ type: "text", text: truncation.content + notice }], details: undefined };
       }
 
-      const key = toChangedFileKey(tree, path);
+      const key = byPath.has(path) ? path : toChangedFileKey(tree, path);
       const file = byPath.get(key);
       if (!file) {
         throw new Error(
@@ -543,10 +578,16 @@ function createGitDiffTool(tree: TrackedTree, reviewDiff: string, inspectedFiles
         const end = start + truncation.outputLines;
         text += `\n\n[Showing diff lines ${start + 1}-${end} of ${lines.length}. Use offset=${end + 1} to continue.]`;
       }
-      if (!truncation.firstLineExceedsLimit) inspectedFiles.add(key);
+      if (truncation.outputLines > 0) {
+        inspectedFiles.add(key);
+        const delivered = pages.get(file) ?? [];
+        delivered.push({ start, end: start + truncation.outputLines, total: lines.length });
+        pages.set(file, delivered);
+      }
       return { content: [{ type: "text", text }], details: undefined };
     },
   });
+  return { definition, coverage };
 }
 
 // ---------------------------------------------------------------------------
@@ -634,14 +675,11 @@ function createGrepTool(tree: TrackedTree, git: GitSandbox, inspectedFiles: Set<
         result = await search("-E");
       }
       if (!result.stoppedEarly && result.exitCode === 1) {
-        if (target.kind === "file") inspectedFiles.add(target.relativePath);
         return { content: [{ type: "text", text: "No matches found" }], details: undefined };
       }
       if (!result.stoppedEarly && result.exitCode !== 0) {
         throw new Error(result.stderr || `git grep exited with code ${result.exitCode}`);
       }
-      if (target.kind === "file") inspectedFiles.add(target.relativePath);
-
       const matches = parseGrepRecords(result.stdout, effectiveLimit);
       if (matches.length === 0) {
         return { content: [{ type: "text", text: "No matches found" }], details: undefined };
@@ -687,6 +725,9 @@ function createGrepTool(tree: TrackedTree, git: GitSandbox, inspectedFiles: Set<
       }
 
       const truncation = truncateHead(outputLines.join("\n"), { maxLines: Number.MAX_SAFE_INTEGER });
+      if (target.kind === "file" && truncation.outputLines > 0 && (contextLines === 0 || fileLines.get(matches[0].path)?.length)) {
+        inspectedFiles.add(target.relativePath);
+      }
       const notices: string[] = [];
       if (matches.length >= effectiveLimit) {
         notices.push(`${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`);
@@ -788,8 +829,9 @@ function createConfinedFindTool(tree: TrackedTree): ToolDefinition {
 
 export interface ReviewToolset {
   tree: TrackedTree;
-  /** Paths whose code was served by read or git_diff, excluding internal reads. */
+  /** Paths served by read, git_diff, or a matching single-file grep. */
   inspectedFiles: ReadonlySet<string>;
+  coverage(options: { embedded: boolean; skippedFiles: readonly string[] }): ReviewCoverage;
   /** Definitions for REVIEW_TOOL_NAMES; same names replace Pi's built-ins. */
   definitions: ToolDefinition[];
   dispose(): void;
@@ -809,11 +851,13 @@ export async function createReviewToolset(opts: {
   try {
     const tree = await TrackedTree.load(opts.workspacePath, git);
     const inspectedFiles = new Set<string>();
+    const diff = createGitDiffTool(tree, opts.reviewDiff, inspectedFiles);
     return {
       tree,
       inspectedFiles,
+      coverage: diff.coverage,
       definitions: [
-        createGitDiffTool(tree, opts.reviewDiff, inspectedFiles),
+        diff.definition,
         createConfinedReadTool(tree, inspectedFiles),
         createGrepTool(tree, git, inspectedFiles),
         createConfinedFindTool(tree),

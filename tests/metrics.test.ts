@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { pushMetrics } from "../src/metrics.js";
+import { formatMetricsMarkdown, pushMetrics } from "../src/metrics.js";
 import type { ReviewMetrics } from "../src/types.js";
 
 const baseMetrics: ReviewMetrics = {
@@ -20,6 +20,27 @@ const baseMetrics: ReviewMetrics = {
   diffBytes: 2048,
   reused: false,
 };
+
+describe("review coverage", () => {
+  it("distinguishes excluded and unseen files and reports mode, time and cost", () => {
+    const report = formatMetricsMarkdown({
+      ...baseMetrics,
+      reviewMode: "incremental",
+      coverage: { full: 3, partial: 2, unseen: 4, excluded: 1, contextFiles: 1 },
+    });
+    expect(report).toContain("incremental · 10 changed files");
+    expect(report).toContain("3 supplied in full · 2 partial · 4 unseen · 1 excluded");
+    expect(report).toContain("1 other file inspected");
+    expect(report).toContain("42s");
+    expect(report).toContain("$0.0123");
+  });
+
+  it("marks missing coverage as unavailable on a cache hit", () => {
+    const report = formatMetricsMarkdown({ ...baseMetrics, reused: true, reviewMode: "reused" });
+    expect(report).toContain("unavailable for this cached review");
+    expect(report).not.toContain("0 changed files");
+  });
+});
 
 describe("pushMetrics", () => {
   afterEach(() => {

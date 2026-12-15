@@ -263,4 +263,13 @@ describe("review cache", () => {
       provenance: "hodor",
     }], "key")).toBeNull();
   });
+
+  it("keeps the cached review without displaying invalid counts", () => {
+    const marker = buildReviewCacheMarker("key", review, null, {
+      full: 1, partial: -1, unseen: 0, excluded: 0, contextFiles: 0,
+    });
+    const cached = findCachedReview([{ body: marker, provenance: "hodor" }], "key");
+    expect(cached?.overall_explanation).toBe(review.overall_explanation);
+    expect(cached?.coverage).toBeUndefined();
+  });
 });

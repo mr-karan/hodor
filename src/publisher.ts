@@ -534,7 +534,11 @@ export async function postReviewStructured(opts: {
       if (cacheMarker) summaryBody = summaryBody.replace("\n", `\n${cacheMarker}\n`);
     }
     summaryBody = withReviewKey(summaryBody, reviewKey);
-    summaryBody = appendReviewDetails(summaryBody, model, metricsFooter);
+    const earlier = discussions.filter((thread) => !thread.resolved && getDiscussionFingerprint(thread.body)).length;
+    const footer = metricsFooter && earlier > 0
+      ? `${metricsFooter}\n- Earlier findings · ${fixedAwaiting} confirmed fixed · ${earlier - fixedAwaiting} still open`
+      : metricsFooter;
+    summaryBody = appendReviewDetails(summaryBody, model, footer);
     try {
       summaryUrl = await publishSummary(parsed, summaryBody, identity, reviewKey);
       summaryPosted = true;

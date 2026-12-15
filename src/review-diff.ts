@@ -258,12 +258,32 @@ export function getDiffStats(diff: string): DiffStats {
   };
 }
 
+const GIT_ESCAPES: Record<string, string> = {
+  a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r", '"': '"', "\\": "\\",
+};
+
+export function decodeGitPath(path: string): string {
+  if (!path.startsWith('"') || !path.endsWith('"')) return path;
+  // Consecutive octal escapes encode bytes of the same UTF-8 sequence.
+  return path.slice(1, -1).replace(/(?:\\[0-3][0-7]{2})+|\\[abtnvfr"\\]/g, (escape) => {
+    if (escape.length === 2) return GIT_ESCAPES[escape[1]];
+    return Buffer.from(escape.slice(1).split("\\").map((octal) => parseInt(octal, 8))).toString("utf8");
+  });
+}
+
+export function parseDiffHeader(section: string): { oldPath: string; newPath: string } | null {
+  const match = /^diff --git ("a\/(?:[^"\\\n]|\\.)+"|a\/.+?) ("b\/(?:[^"\\\n]|\\.)+"|b\/.+)(?:\n|$)/.exec(section);
+  if (!match) return null;
+  return { oldPath: decodeGitPath(match[1]).slice(2), newPath: decodeGitPath(match[2]).slice(2) };
+}
+
 export function getChangedFiles(diff: string): string[] {
-  const files: string[] = [];
-  for (const match of diff.matchAll(/^diff --git a\/(.*?) b\/(.*?)$/gm)) {
-    files.push(match[2]);
+  const files = new Set<string>();
+  for (const [line] of diff.matchAll(/^diff --git .*$/gm)) {
+    const header = parseDiffHeader(line);
+    if (header) files.add(header.newPath);
   }
-  return [...new Set(files)];
+  return [...files];
 }
 
 /** Parse git diff --name-status -z, preserving both sides of renames and copies. */
@@ -354,13 +374,13 @@ export function filterEmbeddedDiff(
   const sections = rawDiff.split(/(?=^diff --git )/m);
   const kept: string[] = [];
   for (const section of sections) {
-    const match = section.match(/^diff --git a\/(.*?) b\/(.*?)$/m);
-    if (!match) {
+    const header = parseDiffHeader(section);
+    if (!header) {
       kept.push(section);
       continue;
     }
-    const filePath = match[1];
-    const isGuidanceChange = GUIDANCE_FILE_PATTERN.test(filePath) || GUIDANCE_FILE_PATTERN.test(match[2]);
+    const filePath = header.oldPath;
+    const isGuidanceChange = GUIDANCE_FILE_PATTERN.test(filePath) || GUIDANCE_FILE_PATTERN.test(header.newPath);
     if (!isGuidanceChange && DIFF_SKIP_PATTERNS.some((pattern) => pattern.test(filePath))) {
       skippedFiles.push(filePath);
     } else {

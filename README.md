@@ -211,6 +211,19 @@ The summary separates new findings from **unresolved earlier Hodor threads at th
 
 **Human comments:** the prompt carries every non-trivial human MR comment (bare reactions such as "+1" or "lgtm" are skipped), newest first, each capped at 2,000 characters, up to 30,000 characters in total. Replies inside Hodor finding threads appear only with their thread.
 
+### Review coverage
+
+Open **Review details** on a posted summary or check the end of the CLI review. Coverage counts the file diffs Hodor supplied in the prompt or through `git_diff`, including calls inside codemode. It cannot measure how closely the model examined them.
+
+- **Supplied in full** includes embedded diffs and files whose retrieved pages cover every diff line.
+- **Partial** means at least one page arrived but some lines were missing.
+- **Unseen** means Hodor supplied no diff content for that file.
+- **Excluded** counts files Hodor filtered out unless the agent fetched their diffs.
+
+The report also counts distinct files outside the change that the agent read or searched directly with matching results. Reading the current version of a file does not count as seeing its diff. Cached reviews show the original coverage when available.
+
+On GitLab, the footer also shows how many earlier findings are still open and how many have a confirmed fix awaiting human resolution. Hodor refreshes these counts on cached retries. A failed fix reply leaves the finding open.
+
 ### CI job log
 
 The default job log is short:

@@ -641,6 +641,7 @@ describe("reviewPr submit_review recovery", () => {
         prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42", cleanup: false, model: "anthropic/test-model",
       });
       expect(result.review.resolved_findings).toEqual([outsideDiff]);
+      expect(result.metrics.coverage).toEqual({ full: 1, partial: 0, unseen: 0, excluded: 0, contextFiles: 1 });
     });
 
     it("disables the tools-free shortcut when earlier findings need inspection", async () => {
@@ -667,11 +668,15 @@ describe("reviewPr submit_review recovery", () => {
         } },
         { kind: "tool" },
       ];
-      const opts = { prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42", cleanup: false, model: "anthropic/test-model" };
+      const opts = { prUrl: "https://gitlab.example.com/acme/app/-/merge_requests/42", cleanup: false, model: "anthropic/test-model", includeMetricsFooter: true };
       const first = await reviewPr(opts);
+      expect(first.metricsFooter).toContain("Review coverage");
       apiNotes = [{ id: 99, author: { id: 7, username: "hodor-bot" }, body: `${first.cacheMarker}\n<!-- hodor-review -->` }];
       const replay = await reviewPr(opts);
       expect(replay.reusedReview).toBe(true);
+      expect(replay.metrics.coverage).toEqual(first.metrics.coverage);
+      expect(replay.metricsFooter).toContain("original review");
+      expect(replay.metricsFooter).toContain("1 changed file");
       expect(replay.review.resolved_findings).toEqual([inDiff]);
       expect(replay.cacheMarker).not.toBeNull();
       expect(mocks.prompts).toHaveLength(1);

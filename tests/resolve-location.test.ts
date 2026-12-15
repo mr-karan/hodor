@@ -120,6 +120,11 @@ describe("resolveLineRange", () => {
 });
 
 describe("parseChangedLines", () => {
+  it("indexes quoted Git headers by the decoded path", () => {
+    const diff = '+++ "b/caf\\303\\251.ts"\n@@ -1 +1 @@\n-old\n+new';
+    expect(parseChangedLines(diff).get("café.ts")).toEqual(new Set([1]));
+  });
+
   it("extracts all new-side hunk lines (added + context) per file", () => {
     const diff = [
       "diff --git a/src/foo.ts b/src/foo.ts",

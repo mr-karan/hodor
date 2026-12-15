@@ -21,7 +21,9 @@ export function formatDuration(seconds: number): string {
 
 export function formatMetricsMarkdown(metrics: ReviewMetrics): string {
   const totalInput = metrics.inputTokens + metrics.cacheReadTokens;
-  const work = `${metrics.turns} turns · ${metrics.toolCalls} tool calls · ${formatDuration(metrics.durationSeconds)}`;
+  const turns = `${metrics.turns} turn${metrics.turns === 1 ? "" : "s"}`;
+  const calls = `${metrics.toolCalls} tool call${metrics.toolCalls === 1 ? "" : "s"}`;
+  const work = `${turns} · ${calls} · ${formatDuration(metrics.durationSeconds)}`;
   const cost = metrics.cost > 0 ? ` · \`$${metrics.cost.toFixed(4)}\`` : "";
   const tokens = [`\`${formatTokenCount(totalInput)}\` input`];
   if (metrics.cacheReadTokens > 0) {
@@ -33,7 +35,21 @@ export function formatMetricsMarkdown(metrics: ReviewMetrics): string {
     tokens.push(`\`${formatTokenCount(metrics.cacheWriteTokens)}\` cache write`);
   }
 
-  return `**Review metrics:** ${work}${cost}\n- Tokens: ${tokens.join(" · ")}`;
+  const usage = `**Review metrics:** ${work}${cost}\n- Tokens: ${tokens.join(" · ")}`;
+  if (!metrics.coverage) {
+    return metrics.reused ? `${usage}\n\n**Review coverage** unavailable for this cached review.` : usage;
+  }
+
+  const { full, partial, unseen, excluded, contextFiles } = metrics.coverage;
+  const changed = full + partial + unseen + excluded;
+  const mode = metrics.reused ? "reused from the original review" : metrics.reviewMode;
+  return [
+    usage,
+    "",
+    `**Review coverage**${mode ? ` · ${mode}` : ""} · ${changed} changed file${changed === 1 ? "" : "s"}`,
+    `- File diffs · ${full} supplied in full · ${partial} partial · ${unseen} unseen · ${excluded} excluded`,
+    `- ${contextFiles} other file${contextFiles === 1 ? "" : "s"} inspected`,
+  ].join("\n");
 }
 
 export function printMetrics(metrics: ReviewMetrics, stream: NodeJS.WritableStream = process.stderr): void {

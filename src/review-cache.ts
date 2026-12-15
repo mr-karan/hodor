@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { validateReviewOutput } from "./review.js";
 import { relativizeWorkspacePath } from "./utils/path.js";
 import type {
   Platform,
+  ReviewCoverage,
   ReviewFinding,
   ReviewOutput,
   TrustedHodorNote,
@@ -18,7 +21,13 @@ const CACHE_MARKER_RE = /<!--\s*hodor:cache:v1:([A-Za-z0-9_-]+)\s*-->/;
 interface ReviewCachePayload {
   key: string;
   review: ReviewOutput;
+  coverage?: ReviewCoverage;
 }
+
+const COUNT = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+const COVERAGE_SCHEMA = Type.Object({
+  full: COUNT, partial: COUNT, unseen: COUNT, excluded: COUNT, contextFiles: COUNT,
+}, { additionalProperties: false });
 
 /** The MR/PR a cached review belongs to and the diff range it covered. */
 export interface ReviewCacheScope {
@@ -72,6 +81,7 @@ export function buildReviewCacheMarker(
   key: string,
   review: ReviewOutput,
   workspacePath?: string | null,
+  coverage?: ReviewCoverage,
 ): string {
   const portableReview: ReviewOutput = {
     ...review,
@@ -86,7 +96,7 @@ export function buildReviewCacheMarker(
       },
     })),
   };
-  const payload: ReviewCachePayload = { key, review: portableReview };
+  const payload: ReviewCachePayload = { key, review: portableReview, coverage };
   const encoded = gzipSync(JSON.stringify(payload)).toString("base64url");
   return `<!-- hodor:cache:v1:${encoded} -->`;
 }
@@ -95,7 +105,7 @@ export function buildReviewCacheMarker(
 export function findCachedReview(
   notes: readonly TrustedHodorNote[],
   key: string,
-): ReviewOutput | null {
+): (ReviewOutput & { coverage?: ReviewCoverage }) | null {
   const newestFirst = [...notes].sort((a, b) =>
     Date.parse(b.updated_at ?? b.created_at ?? "") -
     Date.parse(a.updated_at ?? a.created_at ?? ""),
@@ -111,7 +121,8 @@ export function findCachedReview(
       ) as Partial<ReviewCachePayload>;
       if (payload.key !== key || !payload.review) continue;
       const review = validateReviewOutput(payload.review);
-      return { ...review, findings: review.findings.map(withoutSourceSnippet) };
+      const coverage = Value.Check(COVERAGE_SCHEMA, payload.coverage) ? payload.coverage : undefined;
+      return { ...review, findings: review.findings.map(withoutSourceSnippet), coverage };
     } catch {
       // Ignore malformed or obsolete markers and perform a fresh review.
     }

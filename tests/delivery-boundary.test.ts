@@ -243,16 +243,21 @@ describe("draft delivery across the real subprocess and CLI cache boundaries", (
 
     // A fresh computation may deliver with a new owned draft; old pending IDs are never adopted.
     change({ failPublish: [], failBulk: false });
-    const delivered = await postReviewStructured({ ...opts, cacheMarker, reviewKey });
+    const coverage = { full: 1, partial: 2, unseen: 3, excluded: 4, contextFiles: 5 };
+    const delivered = await postReviewStructured({
+      ...opts, cacheMarker: buildReviewCacheMarker(cacheKey, review, "/workspace", coverage), reviewKey,
+    });
     expect(delivered.success).toBe(true);
     expect(readState().published.map(note => note.id)).toEqual([502]);
     expect(Object.keys(readState().pending)).toEqual(["411", "412", "413", "501"]);
-    expect(findCachedReview(trustedNotes(reviewKey), cacheKey)).toEqual(review);
+    expect(findCachedReview(trustedNotes(reviewKey), cacheKey)).toEqual({ ...review, coverage });
     const callsBefore = readFileSync(join(root, "model-calls"), "utf8");
     const cached = runCli(key);
     console.log("ACTUAL_CLI_COMPLETED_CACHE", JSON.stringify({ key, status: cached.status, reused: cached.output.includes("Reused the existing review"), publishAttempts: readState().publishAttempts }));
     expect(cached.status).toBe(0);
     expect(cached.output).toContain("Reused the existing review");
+    expect(readState().notes.at(-1)?.body).toContain("reused from the original review · 10 changed files");
+    expect(readState().notes.at(-1)?.body).toContain("1 supplied in full · 2 partial · 3 unseen · 4 excluded");
     expect(readFileSync(join(root, "model-calls"), "utf8")).toBe(callsBefore);
     expect(readState().publishAttempts).toEqual([501, 502]);
     expect(readState().published).toHaveLength(1);

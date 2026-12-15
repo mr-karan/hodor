@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   annotateDiffWithLineNumbers,
+  filterEmbeddedDiff,
   findLatestReviewBase,
   getReviewDiffArgs,
   getChangedFiles,
@@ -127,6 +128,13 @@ describe("getReviewDiffArgs", () => {
 });
 
 describe("diff metadata", () => {
+  it("decodes Git's octal UTF-8, controls and quoted delimiters before indexing and filtering", () => {
+    const rename = 'diff --git a/old name.ts "b/caf\\303\\251\\t\\"\\\\.ts"\n';
+    const doc = 'diff --git "a/caf\\303\\251.md" "b/caf\\303\\251.md"\n';
+    expect(getChangedFiles(rename + doc)).toEqual(['café\t"\\.ts', "café.md"]);
+    expect(filterEmbeddedDiff(rename + doc)).toEqual({ filtered: rename, skippedFiles: ["café.md"] });
+  });
+
   const diff = [
     "diff --git a/src/a.ts b/src/a.ts",
     "--- a/src/a.ts",
