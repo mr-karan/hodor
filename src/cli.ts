@@ -20,7 +20,7 @@ import { fetchGitlabPublisherIdentity, listHodorDiscussions } from "./gitlab.js"
 import { mergeReviewStateFindings } from "./review-state.js";
 import type { Platform, PostCommentResult, ReviewStateFinding } from "./types.js";
 import { renderMarkdown } from "./render.js";
-import { pushMetrics } from "./metrics.js";
+import { loadMetricsPushToken, pushMetrics } from "./metrics.js";
 import {
   hasBlockingFinding,
   parseFailOnPriority,
@@ -118,6 +118,10 @@ program
     "Push review metrics to a Prometheus Pushgateway URL",
   )
   .option(
+    "--prometheus-push-token-file <path>",
+    "File holding a bearer token for --prometheus-push (HTTPS or loopback URLs only)",
+  )
+  .option(
     "--local",
     "Review local changes in the current directory (no PR URL required)",
     false,
@@ -166,6 +170,7 @@ program
     const ultrathink = cmdOpts.ultrathink as boolean;
     const bedrockTagsRaw = cmdOpts.bedrockTags as string | undefined;
     const prometheusPush = cmdOpts.prometheusPush as string | undefined;
+    const prometheusPushTokenFile = cmdOpts.prometheusPushTokenFile as string | undefined;
     const localMode = cmdOpts.local as boolean;
     const diffAgainst = cmdOpts.diffAgainst as string;
     const full = cmdOpts.full as boolean;
@@ -200,6 +205,20 @@ program
     if (failOnPriorityRaw) {
       try {
         failOnPriority = parseFailOnPriority(failOnPriorityRaw.toUpperCase());
+      } catch (error) {
+        console.error(chalk.red(`Error: ${error instanceof Error ? error.message : error}`));
+        process.exit(1);
+      }
+    }
+
+    let prometheusPushToken: string | undefined;
+    if (prometheusPushTokenFile) {
+      if (!prometheusPush) {
+        console.error(chalk.red("Error: --prometheus-push-token-file requires --prometheus-push"));
+        process.exit(1);
+      }
+      try {
+        prometheusPushToken = loadMetricsPushToken(prometheusPushTokenFile, prometheusPush);
       } catch (error) {
         console.error(chalk.red(`Error: ${error instanceof Error ? error.message : error}`));
         process.exit(1);
@@ -453,6 +472,7 @@ program
 
         await pushMetrics({
           pushgatewayUrl: prometheusPush,
+          bearerToken: prometheusPushToken,
           metrics,
           // Reused reviews are delivery/cache events, not newly discovered
           // findings. Keep them observable without double-counting findings.
@@ -523,6 +543,7 @@ program
         if (reviewKey) labels.review_key = reviewKey;
         await pushMetrics({
           pushgatewayUrl: prometheusPush,
+          bearerToken: prometheusPushToken,
           metrics: {
             inputTokens: 0,
             outputTokens: 0,

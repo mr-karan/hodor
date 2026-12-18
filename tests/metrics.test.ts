@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { formatMetricsMarkdown, pushMetrics } from "../src/metrics.js";
+import { formatMetricsMarkdown, loadMetricsPushToken, pushMetrics } from "../src/metrics.js";
 import type { ReviewMetrics } from "../src/types.js";
 
 const baseMetrics: ReviewMetrics = {
@@ -107,5 +110,55 @@ describe("pushMetrics", () => {
       "https://metrics.example.com/api/v1/import/prometheus",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("sends a bearer token when one is given and none otherwise", async () => {
+    const mockFetch = vi.fn(async () => new Response("", { status: 204 }));
+    vi.stubGlobal("fetch", mockFetch);
+
+    await pushMetrics({
+      pushgatewayUrl: "https://metrics.example.com/api/v1/import/prometheus",
+      bearerToken: "example-token",
+      metrics: baseMetrics,
+    });
+    await pushMetrics({
+      pushgatewayUrl: "https://metrics.example.com/api/v1/import/prometheus",
+      metrics: baseMetrics,
+    });
+
+    const headers = mockFetch.mock.calls.map(([, init]) => (init as RequestInit).headers as Record<string, string>);
+    expect(headers[0].Authorization).toBe("Bearer example-token");
+    expect(headers[1]).not.toHaveProperty("Authorization");
+  });
+});
+
+describe("loadMetricsPushToken", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hodor-push-token-"));
+  afterEach(() => {
+    rmSync(join(dir, "token"), { force: true });
+  });
+
+  it("reads a trimmed token for https and loopback URLs", () => {
+    const file = join(dir, "token");
+    writeFileSync(file, "example-token\n");
+    expect(loadMetricsPushToken(file, "https://metrics.example.com/api/v1/import/prometheus")).toBe("example-token");
+    expect(loadMetricsPushToken(file, "http://127.0.0.1:8428/api/v1/import/prometheus")).toBe("example-token");
+  });
+
+  it("refuses plain http to a remote host", () => {
+    const file = join(dir, "token");
+    writeFileSync(file, "example-token");
+    expect(() => loadMetricsPushToken(file, "http://metrics.example.com/api/v1/import/prometheus")).toThrow(
+      "requires an https --prometheus-push URL",
+    );
+  });
+
+  it("names the file but never echoes its contents", () => {
+    const file = join(dir, "token");
+    writeFileSync(file, "two words");
+    expect(() => loadMetricsPushToken(file, "https://metrics.example.com")).toThrow(
+      `--prometheus-push-token-file ${file}: expected one token with no whitespace`,
+    );
+    expect(() => loadMetricsPushToken(join(dir, "missing"), "https://metrics.example.com")).toThrow("ENOENT");
   });
 });
