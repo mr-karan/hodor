@@ -146,6 +146,7 @@ Local mode:
 | `--workspace` | Temp dir | Workspace directory (reuse for faster multi-PR reviews) |
 | `--bedrock-tags` | None | JSON `requestMetadata` for filtering Bedrock invocation logs. Not billing tags; see [Bedrock cost attribution](./docs/MODELS.md#application-inference-profiles-cost-attribution). |
 | `--prometheus-push` | None | Push review metrics to a Prometheus Pushgateway or VictoriaMetrics import endpoint |
+| `--prometheus-push-token-file` | None | File holding a bearer token for `--prometheus-push`. HTTPS or loopback URLs only |
 | `--tiny-diff-fast-path` | Off | For tiny, low-risk, fully embedded diffs, decide in one turn with no repository exploration (cheaper) |
 | `--codemode` | Off | Let the agent batch its read-only tool calls in Pi's codemode sandbox (see [Codemode](#codemode)) |
 | `-v, --verbose` | Off | Print all log lines live, with tool result previews and agent reasoning |
@@ -196,6 +197,8 @@ hodor "$MR_OR_PR_URL" --prometheus-push "$METRICS_PUSH_URL"
 ```
 
 In CI, set `METRICS_PUSH_URL` as a secret/variable and add `--prometheus-push "$METRICS_PUSH_URL"` to the Hodor command. Metrics are best-effort: push failures are logged as warnings and do not fail the review job.
+
+If the endpoint needs a bearer token, write it to a file outside the checkout and pass `--prometheus-push-token-file PATH`. Hodor sends it as `Authorization: Bearer` and refuses plain HTTP to a remote host.
 
 Each metric is labeled with `platform`, `model`, `verdict`, `outcome`, and for PR/MR URLs also `project` (`owner/repo`). MR/PR numbers are deliberately excluded to avoid unbounded time-series cardinality. Exported metrics include token usage, cache read/write tokens, cache hit ratio, cost, turns, tool calls, duration, and findings by priority (`P0` to `P3`). A generic Grafana dashboard is available in [`docs/grafana/`](./docs/grafana/).
 

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import chalk from "chalk";
 import { logger } from "./utils/logger.js";
 import type { ReviewMetrics } from "./types.js";
@@ -90,11 +91,41 @@ export function printMetrics(metrics: ReviewMetrics, stream: NodeJS.WritableStre
 }
 
 /**
+ * Read the bearer token for `--prometheus-push` from a file. The token goes
+ * only to HTTPS endpoints or loopback hosts, so it never crosses the network
+ * in clear text.
+ */
+export function loadMetricsPushToken(tokenFile: string, pushUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(pushUrl);
+  } catch {
+    throw new Error(`--prometheus-push ${pushUrl}: not a valid URL`);
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !loopback) {
+    throw new Error("--prometheus-push-token-file requires an https --prometheus-push URL");
+  }
+  let token: string;
+  try {
+    token = readFileSync(tokenFile, "utf8").trim();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "read error";
+    throw new Error(`--prometheus-push-token-file ${tokenFile}: ${code}`);
+  }
+  if (!token || /\s/.test(token)) {
+    throw new Error(`--prometheus-push-token-file ${tokenFile}: expected one token with no whitespace`);
+  }
+  return token;
+}
+
+/**
  * Push review metrics to a Prometheus Pushgateway.
  * Failures are logged as warnings and never thrown.
  */
 export async function pushMetrics(opts: {
   pushgatewayUrl: string;
+  bearerToken?: string;
   metrics: ReviewMetrics;
   findings?: FindingPriority[];
   labels?: Record<string, string>;
@@ -180,7 +211,10 @@ export async function pushMetrics(opts: {
   try {
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "text/plain" },
+      headers: {
+        "Content-Type": "text/plain",
+        ...(opts.bearerToken ? { Authorization: `Bearer ${opts.bearerToken}` } : {}),
+      },
       body,
       signal: AbortSignal.timeout(10_000),
     });
